@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { GuardianCharacter } from '../components/character/GuardianCharacter';
+import { MarkdownView } from '../components/common/MarkdownView';
 import { useVoiceraVoice } from '../features/voice/useVoiceraVoice';
 import { cleanLocalizedText, STRINGS, translateIndicator } from '../i18n';
 import {
@@ -36,6 +37,8 @@ export interface ConversationEntry {
   role: 'user' | 'assistant';
   content: string;
   isStreaming?: boolean;
+  preparingSpeech?: boolean;
+  preparingTranscription?: boolean;
   risk_level?: RiskLevel;
   category?: string;
   indicators?: ThreatIndicator[];
@@ -53,6 +56,7 @@ export interface CheckPageProps {
   alertSent?: boolean;
   voiceAutoRead?: boolean;
   speechSpeed?: number;
+  autoDetectLanguage?: boolean;
   initialPrompt?: string | null;
   onConsumeInitialPrompt?: () => void;
   onAnalyzeText?: (text: string) => Promise<void>;
@@ -473,6 +477,7 @@ export function CheckPage({
   elderName = '',
   voiceAutoRead = true,
   speechSpeed = 0.85,
+  autoDetectLanguage = true,
   initialPrompt,
   onConsumeInitialPrompt,
 }: CheckPageProps) {
@@ -489,13 +494,15 @@ export function CheckPage({
   const [newNoteContent, setNewNoteContent] = useState('');
   const [newNoteCategory, setNewNoteCategory] = useState<'medicine' | 'doctor' | 'reminder' | 'family' | 'general'>('reminder');
   const [isSavingNote, setIsSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState('');
 
   const loadNotes = useCallback(async () => {
     try {
       const data = await fetchNotes(50);
       setNotes(data);
+      setNoteError('');
     } catch {
-      // resilient offline/demo mode
+      setNoteError('Could not load notes. Check the backend connection and try again.');
     }
   }, []);
 
@@ -504,7 +511,8 @@ export function CheckPage({
   }, [loadNotes]);
 
   const chatFeedRef = useRef<HTMLDivElement | null>(null);
-  const sendMessageRef = useRef<(text: string) => void>(() => {});
+  const sendMessageRef = useRef<(text: string, pendingId?: string, detectedLanguage?: LanguageCode) => void>(() => {});
+  const pendingVoiceIdRef = useRef<string | null>(null);
   const voiceOutputRef = useRef(isVoiceOutputOn);
   useEffect(() => { voiceOutputRef.current = isVoiceOutputOn; }, [isVoiceOutputOn]);
 
@@ -520,6 +528,9 @@ export function CheckPage({
     isListening,
     isTranscribing,
     isResponding,
+    speechStatus,
+    speechProvider,
+    retryPlayback,
     liveTranscript,
     audioLevel,
     voiceError,
@@ -534,20 +545,35 @@ export function CheckPage({
     voiceEnabled: isVoiceOutputOn,
     isThinking,
     speechRate: speechSpeed,
-    onSendTranscript: (transcript) => {
+    autoDetectLanguage,
+    onPreparingTranscript: (transcript) => {
+      if (pendingVoiceIdRef.current) return;
+      const id = `voice-${Date.now()}`;
+      pendingVoiceIdRef.current = id;
+      setEntries((prev) => [...prev, { id, role: 'user', content: transcript, preparingTranscription: true }]);
+    },
+    onCancelTranscript: () => {
+      const pendingId = pendingVoiceIdRef.current;
+      pendingVoiceIdRef.current = null;
+      if (pendingId) setEntries((prev) => prev.filter((entry) => entry.id !== pendingId));
+    },
+    onSendTranscript: (transcript, detectedLanguage) => {
       setInput('');
-      sendMessageRef.current(transcript);
+      const pendingId = pendingVoiceIdRef.current || undefined;
+      pendingVoiceIdRef.current = null;
+      sendMessageRef.current(transcript, pendingId, detectedLanguage);
     },
   });
 
   const handleSend = useCallback(
-    async (textToSend: string) => {
+    async (textToSend: string, pendingId?: string, detectedLanguage?: LanguageCode) => {
       const trimmed = textToSend.trim();
       if (!trimmed || isThinking) return;
+      const replyLanguage = detectedLanguage || language;
 
       stopSpeaking();
       const userEntry: ConversationEntry = {
-        id: `u-${Date.now()}`,
+        id: pendingId || `u-${Date.now()}`,
         role: 'user',
         content: trimmed,
       };
@@ -559,13 +585,34 @@ export function CheckPage({
         isStreaming: true,
       };
 
-      setEntries((prev) => [...prev, userEntry, aiPlaceholder]);
+      setEntries((prev) => {
+        const exists = pendingId && prev.some((entry) => entry.id === pendingId);
+        return exists
+          ? [...prev.map((entry) => entry.id === pendingId ? userEntry : entry), aiPlaceholder]
+          : [...prev, userEntry, aiPlaceholder];
+      });
       setInput('');
       setIsThinking(true);
 
       let latestText = '';
       let speechStarted = false;
+      let responseRevealed = false;
       let responseComplete = false;
+      const revealResponse = () => {
+        responseRevealed = true;
+        setEntries((prev) => prev.map((entry) => entry.id === aiId
+          ? { ...entry, content: latestText, isStreaming: false, preparingSpeech: false }
+          : entry));
+      };
+      const prepareSpeech = () => {
+        if (speechStarted || !latestText) return;
+        if (!voiceOutputRef.current) { revealResponse(); return; }
+        speechStarted = true;
+        setEntries((prev) => prev.map((entry) => entry.id === aiId
+          ? { ...entry, preparingSpeech: true }
+          : entry));
+        speakText(cleanLocalizedText(latestText, replyLanguage), replyLanguage, revealResponse);
+      };
       const now = new Date();
       const localTimeStr =
         now.toString();
@@ -577,30 +624,24 @@ export function CheckPage({
       try {
         await streamChatTurn(
           trimmed,
-          language,
+          replyLanguage,
           chatId,
           trimmed.slice(0, 30),
           {
             onChatId: (newId) => setChatId(newId),
             onToken: (fullText) => {
               latestText = fullText;
-              setEntries((prev) =>
-                prev.map((e) =>
-                  e.id === aiId
-                    ? { ...e, content: fullText, isStreaming: !responseComplete }
-                    : e
-                )
-              );
+              if (!voiceOutputRef.current || responseRevealed) {
+                setEntries((prev) => prev.map((e) => e.id === aiId
+                  ? { ...e, content: fullText, isStreaming: !responseComplete }
+                  : e));
+              }
               if (chatFeedRef.current) {
                 chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
               }
             },
             onMeta: (meta) => {
               responseComplete = true;
-              if (!speechStarted && latestText && voiceOutputRef.current) {
-                speechStarted = true;
-                speakText(cleanLocalizedText(latestText, language), language);
-              }
               setEntries((prev) =>
                 prev.map((e) =>
                   e.id === aiId
@@ -612,11 +653,12 @@ export function CheckPage({
                         recommended_actions: meta.recommended_actions,
                         suggested_replies: meta.suggested_replies,
                         providers_used: meta.providers_used,
-                        isStreaming: false,
+                        isStreaming: !responseRevealed,
                       }
                     : e
                 )
               );
+              prepareSpeech();
             },
           },
           localTimeStr,
@@ -625,23 +667,10 @@ export function CheckPage({
 
         loadNotes();
 
-        setEntries((prev) =>
-          prev.map((e) =>
-            e.id === aiId
-              ? {
-                  ...e,
-                  content: latestText || e.content,
-                  isStreaming: false,
-                }
-              : e
-          )
-        );
-
-        if (!speechStarted && latestText && voiceOutputRef.current) {
-          const cleanToSpeak = cleanLocalizedText(latestText, language);
-          speakText(cleanToSpeak, language);
-        }
+        if (!speechStarted) prepareSpeech();
+        if (!latestText) revealResponse();
       } catch (err) {
+        if (speechStarted) stopSpeaking();
         const errorMsg = err instanceof Error ? err.message : 'Server error';
         setEntries((prev) =>
           prev.map((e) =>
@@ -694,6 +723,7 @@ export function CheckPage({
     e.preventDefault();
     if (!newNoteTitle.trim() || !newNoteContent.trim() || isSavingNote) return;
     setIsSavingNote(true);
+    setNoteError('');
     try {
       const saved = await createNote({
         title: newNoteTitle.trim(),
@@ -704,20 +734,7 @@ export function CheckPage({
       setNewNoteTitle('');
       setNewNoteContent('');
     } catch {
-      // offline fallback
-      const fallbackNote: ElderNote = {
-        note_id: `note-${Date.now()}`,
-        elder_id: 'default_elder',
-        title: newNoteTitle.trim(),
-        content: newNoteContent.trim(),
-        category: newNoteCategory,
-        tags: [],
-        source: 'manual',
-        created_at: new Date().toISOString(),
-      };
-      setNotes((prev) => [fallbackNote, ...prev]);
-      setNewNoteTitle('');
-      setNewNoteContent('');
+      setNoteError('Could not save this note. Your text is still here; please try again.');
     } finally {
       setIsSavingNote(false);
     }
@@ -726,10 +743,11 @@ export function CheckPage({
   const handleDeleteNote = async (id: string) => {
     try {
       await deleteNote(id);
+      setNotes((prev) => prev.filter((n) => n.note_id !== id));
+      setNoteError('');
     } catch {
-      // resilient ignore
+      setNoteError('Could not delete this note. Please try again.');
     }
-    setNotes((prev) => prev.filter((n) => n.note_id !== id));
   };
 
   const lastAssistant = [...entries].reverse().find((e) => e.role === 'assistant');
@@ -1037,7 +1055,16 @@ export function CheckPage({
               </span>
               {(!isSupported || voiceError) && (
                 <p className="check-voice-error" role="status">
-                  {!isSupported ? 'Voice input is not available in this browser. Please type below.' : 'Microphone unavailable. Check its permission or type below.'}
+                  {!isSupported ? 'Voice input is not available in this browser. Please type below.' : voiceError === 'network' ? 'Speech transcription is unavailable. Try again, turn off automatic language detection in Settings, or type below.' : voiceError === 'no_speech' ? 'No speech was detected. Please try again or type below.' : 'Microphone unavailable. Check its permission or type below.'}
+                </p>
+              )}
+              {speechStatus !== 'idle' && (
+                <p className="check-voice-error" role="status">
+                  {speechStatus === 'preparing' && 'Preparing spoken response…'}
+                  {speechStatus === 'playing' && `Speaking${speechProvider === 'deepgram' ? ' with Deepgram' : ''}…`}
+                  {speechStatus === 'browser' && 'Using your browser voice.'}
+                  {speechStatus === 'unavailable' && <>Voice playback is unavailable. You can read the response below. <button type="button" className="btn b-line" onClick={retryPlayback}>Retry voice</button></>}
+                  {speechStatus === 'blocked' && <>Playback could not start automatically. <button type="button" className="btn b-line" onClick={retryPlayback}>Play response</button></>}
                 </p>
               )}
             </div>
@@ -1288,14 +1315,15 @@ export function CheckPage({
                             boxShadow: '0 3px 10px -2px rgba(43, 91, 255, 0.35)',
                           }}
                         >
-                          {entry.content}
+                          <MarkdownView content={entry.content} style={{ color: '#FFFFFF' }} />
+                          {entry.preparingTranscription && <span style={{ display: 'block', marginTop: '0.3rem', opacity: 0.8, fontSize: '0.75rem' }}>Finishing transcription…</span>}
                         </div>
                       </div>
                     );
                   }
 
                   const isCurrentStreaming = entry.isStreaming;
-                  const hasRisk = Boolean(entry.risk_level);
+                  const hasRisk = Boolean(entry.risk_level) && !isCurrentStreaming;
                   const level =
                     entry.risk_level === 'HIGH'
                       ? 'high'
@@ -1417,12 +1445,13 @@ export function CheckPage({
                             fontSize: '0.88rem',
                             lineHeight: 1.5,
                             color: 'var(--ink)',
-                            whiteSpace: 'pre-wrap',
                           }}
                         >
-                          {entry.content || (
+                          {entry.content ? (
+                            <MarkdownView content={entry.content} />
+                          ) : (
                             <span style={{ color: 'var(--mut)', fontStyle: 'italic' }}>
-                              Checking...
+                              {entry.preparingSpeech ? 'Preparing voice…' : 'Checking...'}
                             </span>
                           )}
                         </div>
@@ -1432,7 +1461,7 @@ export function CheckPage({
                 })}
 
                 {/* Live speech transcription bubble while talking */}
-                {(isListening || isTranscribing) && !isThinking && (
+                {(isListening || (isTranscribing && !entries.some((entry) => entry.preparingTranscription))) && !isThinking && (
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <div
                       style={{
@@ -1576,6 +1605,7 @@ export function CheckPage({
               }}
             >
               {/* AI Auto-Save Tip Banner */}
+              {noteError && <p role="alert" style={{ color: '#b42318' }}>{noteError} <button type="button" onClick={() => void loadNotes()}>Retry loading</button></p>}
               <div
                 style={{
                   display: 'flex',
@@ -1592,9 +1622,9 @@ export function CheckPage({
               >
                 <span style={{ fontSize: '1.2rem', lineHeight: 1 }}>💡</span>
                 <div>
-                  <strong>AI Note Taking Active:</strong> You can tell Kavach in chat or voice:
+                  <strong>AI note taking:</strong> When an AI provider is available, you can ask Kavach:
                   <em> &ldquo;Kavach, note down that doctor told me to take medicine at 9 PM&rdquo;</em>.
-                  Kavach captures your local system time and automatically saves it here!
+                  Check the assistant's response and this list to confirm it was saved.
                 </div>
               </div>
 

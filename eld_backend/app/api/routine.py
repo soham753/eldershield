@@ -1,6 +1,8 @@
 """REST endpoints for senior daily medicine routines and doctor appointments."""
 
-from fastapi import APIRouter, Query, Request
+from datetime import date as Date
+from fastapi import APIRouter, HTTPException, Query, Request
+from app.core.timezones import get_timezone
 from app.repositories.appointments import AppointmentsRepository
 from app.repositories.medicines import MedicinesRepository
 from app.schemas.routine import (
@@ -18,11 +20,16 @@ router = APIRouter(prefix="/routine", tags=["routine"])
 async def get_daily_routine(
     request: Request,
     elder_id: str = Query(default="default_elder"),
-    date: str | None = Query(default=None),
+    date: Date | None = Query(default=None),
+    timezone_name: str = Query(default="UTC", alias="timezone", max_length=100),
 ) -> DailyRoutineResponse:
     db = getattr(request.app.state, "db", None)
     repo = MedicinesRepository(db)
-    return await repo.get_daily_routine(elder_id=elder_id, date_str=date)
+    try:
+        get_timezone(timezone_name)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unknown timezone") from None
+    return await repo.get_daily_routine(elder_id=elder_id, date_str=date.isoformat() if date else None, timezone_name=timezone_name)
 
 
 @router.post("/medicine", response_model=MedicineIntakeRecord, status_code=201)

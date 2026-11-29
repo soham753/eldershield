@@ -43,3 +43,14 @@ def test_chat_stream_endpoint():
     assert res.status_code == 200
     assert "|META|:" in res.text
     assert '"risk_level": "HIGH"' in res.text
+
+
+def test_chat_stream_respects_no_history():
+    res = client.post(
+        "/api/v1/chat/stream",
+        json={"user_message": "hello", "language_hint": "en", "save_history": False},
+    )
+    assert res.status_code == 200
+    chat_id = res.headers["x-chat-id"]
+    assert client.get(f"/api/v1/chat/sessions/{chat_id}/messages").json() == []
+    assert not any(s["chat_id"] == chat_id for s in client.get("/api/v1/chat/sessions").json())

@@ -27,14 +27,14 @@ export const en = {
   // Console Hero & Home Screen
   consoleHeading: 'Namaste. What would you like me to check?',
   consolePrompt:
-    'Describe a call, SMS or WhatsApp message. I will tell you if it is a scam and what to do next.',
+    'Describe a call, SMS or WhatsApp message. I can help identify warning signs and suggest next steps.',
   micButtonText: 'Speak to ElderShield',
   micButtonSub: 'Tap and talk. No typing needed',
   typeInsteadBtnText: 'Type instead',
-  emergency1930: 'Emergency 1930',
+  emergency1930: 'Cybercrime 1930',
   goodToSeeYou: 'Good to see you',
   protectionActiveSubtitle:
-    'Your protection is on. Nothing needs your attention right now.',
+    'Check a suspicious message or review your routine.',
 
   // Statistics
   statsChecksDone: 'Checks done',
@@ -235,8 +235,8 @@ export const en = {
   tapAndSpeakHint: 'Tap and talk. No typing needed',
   riskDanger: 'Dangerous',
   riskCaution: 'Suspicious',
-  riskSafe: 'Safe',
-  call1930Short: 'Emergency 1930',
+  riskSafe: 'Uncertain',
+  call1930Short: 'Cybercrime 1930',
   textCheckTitle: 'Check a message or call',
   textCheckInstruction: 'Say it or type it. You get a clear answer in seconds.',
   closeBtn: 'Close',

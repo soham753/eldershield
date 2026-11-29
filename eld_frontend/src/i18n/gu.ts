@@ -27,14 +27,14 @@ export const gu = {
   // Console Hero & Home Screen
   consoleHeading: 'નમસ્તે. આજે હું શું તપાસું?',
   consolePrompt:
-    'કૉલ, SMS કે WhatsApp સંદેશ વિશે કહો. હું જણાવીશ કે આ છેતરપિંડી છે કે નહીં અને આગળ શું કરવું.',
+    'કૉલ, SMS કે WhatsApp સંદેશ વિશે કહો. હું જોખમના સંકેતો અને આગળનાં પગલાં સમજાવવામાં મદદ કરીશ.',
   micButtonText: 'બોલીને જણાવો',
   micButtonSub: 'ટૅપ કરો અને બોલો. ટાઇપ કરવાની જરૂર નથી',
   typeInsteadBtnText: 'ટાઇપ કરો',
-  emergency1930: 'ઇમરજન્સી 1930',
+  emergency1930: 'સાયબર ક્રાઇમ 1930',
   goodToSeeYou: 'સ્વાગત છે',
   protectionActiveSubtitle:
-    'તમારી સુરક્ષા ચાલુ છે. અત્યારે કોઈ ચિંતાની જરૂર નથી.',
+    'શંકાસ્પદ સંદેશ તપાસો અથવા તમારી દિનચર્યા જુઓ.',
 
   // Statistics
   statsChecksDone: 'કરેલી તપાસ',
@@ -234,8 +234,8 @@ export const gu = {
   tapAndSpeakHint: 'ટૅપ કરો અને બોલો. ટાઇપ કરવાની જરૂર નથી',
   riskDanger: 'ખતરનાક',
   riskCaution: 'શંકાસ્પદ',
-  riskSafe: 'સુરક્ષિત',
-  call1930Short: 'ઇમરજન્સી 1930',
+  riskSafe: 'અનિશ્ચિત',
+  call1930Short: 'સાયબર ક્રાઇમ 1930',
   textCheckTitle: 'સંદેશ કે કૉલની તપાસ કરો',
   textCheckInstruction: 'બોલો અથવા ટાઇપ કરો. સેકન્ડોમાં સ્પષ્ટ જવાબ મેળવો.',
   closeBtn: 'બંધ કરો',

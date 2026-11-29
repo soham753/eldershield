@@ -109,6 +109,7 @@ export interface HealthResponse {
   demo_mode: boolean;
   providers: {
     groq_configured: boolean;
+    gemini_configured?: boolean;
     deepgram_configured?: boolean;
     mongodb_connected: boolean;
   };

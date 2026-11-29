@@ -15,6 +15,7 @@ import type {
   WellnessCheckInRecord,
   WellnessCheckInStatus,
 } from '../types/api';
+import { createRequestCache } from './requestCache';
 
 const API_BASE = (
   import.meta.env.VITE_API_BASE_URL
@@ -22,11 +23,52 @@ const API_BASE = (
     : (typeof window !== 'undefined' && (window.location.port === '3000' || window.location.port === '' || window.location.port === '80' || window.location.port === '443') ? '' : 'http://localhost:8000')
 ).replace(/\/$/, '');
 const V1 = `${API_BASE}/api/v1`;
+export const SPEECH_STREAM_URL = `${V1}/voice/speak/stream`;
+const requestCache = createRequestCache();
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  const res = await fetch(`${V1}/health`);
-  if (!res.ok) throw new Error('Health check failed');
-  return res.json();
+  return requestCache.read('health', async () => {
+    const res = await fetch(`${V1}/health`);
+    if (!res.ok) throw new Error('Health check failed');
+    return res.json() as Promise<HealthResponse>;
+  }, 1500);
+}
+
+type HealthListener = (health: HealthResponse | null) => void;
+const healthListeners = new Set<HealthListener>();
+let healthTimer: ReturnType<typeof setInterval> | null = null;
+
+function refreshSharedHealth() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  void fetchHealth().then((health) => {
+    healthListeners.forEach((item) => item(health));
+  }).catch(() => {
+    healthListeners.forEach((item) => item(null));
+  });
+}
+
+/** A single shared health poll for all mounted voice controls. */
+export function subscribeHealth(listener: HealthListener): () => void {
+  healthListeners.add(listener);
+  if (healthListeners.size === 1) {
+    refreshSharedHealth();
+    healthTimer = setInterval(refreshSharedHealth, 30000);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshSharedHealth);
+  } else {
+    void fetchHealth().then((health) => {
+      if (healthListeners.has(listener)) listener(health);
+    }).catch(() => {
+      if (healthListeners.has(listener)) listener(null);
+    });
+  }
+  return () => {
+    healthListeners.delete(listener);
+    if (healthListeners.size === 0 && healthTimer !== null) {
+      clearInterval(healthTimer);
+      healthTimer = null;
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshSharedHealth);
+    }
+  };
 }
 
 export async function analyzeText(
@@ -46,6 +88,7 @@ export async function analyzeText(
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Server error (${res.status}): Failed to analyze text.`);
   }
+  requestCache.invalidate('history:');
   return res.json();
 }
 
@@ -66,16 +109,36 @@ export async function submitVoiceTurn(
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Server error (${res.status}): Voice analysis failed.`);
   }
+  requestCache.invalidate('history:');
   return res.json();
 }
 
-export async function transcribeRecording(audio: Blob, language: LanguageCode, timeoutMs = 15000): Promise<string> {
+export async function transcribeRecordingResult(audio: Blob, language: LanguageCode, timeoutMs = 15000, signal?: AbortSignal, autoDetect = false): Promise<{ transcript: string; detected_language?: LanguageCode | null }> {
   const form = new FormData();
   form.append('audio', audio, audio.type.includes('mp4') ? 'utterance.m4a' : 'utterance.webm');
   form.append('language_hint', language);
-  const response = await fetch(`${V1}/voice/transcribe`, { method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs) });
-  if (!response.ok) throw new Error('Speech transcription unavailable');
-  return (await response.json()).transcript || '';
+  if (autoDetect) form.append('auto_detect', 'true');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch(`${V1}/voice/transcribe`, { method: 'POST', body: form, signal: controller.signal });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      if (response.status === 422 && error.detail === 'No speech was detected. Please try again.') return { transcript: '' };
+      throw new Error('Speech transcription unavailable');
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export async function transcribeRecording(audio: Blob, language: LanguageCode, timeoutMs = 15000, signal?: AbortSignal): Promise<string> {
+  return (await transcribeRecordingResult(audio, language, timeoutMs, signal)).transcript || '';
 }
 
 export async function sendChatTurn(
@@ -97,6 +160,7 @@ export async function sendChatTurn(
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Server error (${res.status}): Chat request failed.`);
   }
+  requestCache.invalidate('history:');
   return res.json();
 }
 
@@ -215,22 +279,29 @@ export async function streamChatTurn(
       : error instanceof Error ? error.message : 'Multi-agent stream interrupted';
     callbacks.onToken(`⚠️ Service Error: ${errorMsg}. Please ensure the ElderShield multi-agent backend is online.`);
     throw new Error(errorMsg);
+  } finally {
+    // Assistant tools can create or update notes even if the stream is interrupted.
+    requestCache.invalidate('notes:');
   }
 }
 
 export async function fetchHistory(riskLevel?: string): Promise<HistoryItemSummary[]> {
   const params = new URLSearchParams({ limit: '30' });
   if (riskLevel) params.set('risk_level', riskLevel);
-  const res = await fetch(`${V1}/history?${params.toString()}`);
-  if (!res.ok) throw new Error(`History fetch failed (${res.status})`);
-  const data = await res.json();
-  return data.items || [];
+  return requestCache.read(`history:${params}`, async () => {
+    const res = await fetch(`${V1}/history?${params.toString()}`);
+    if (!res.ok) throw new Error(`History fetch failed (${res.status})`);
+    const data = await res.json();
+    return data.items || [];
+  }, 1500);
 }
 
 export async function fetchContacts(): Promise<TrustedContact[]> {
-  const res = await fetch(`${V1}/contacts`);
-  if (!res.ok) throw new Error(`Contacts fetch failed (${res.status})`);
-  return await res.json();
+  return requestCache.read('contacts:list', async () => {
+    const res = await fetch(`${V1}/contacts`);
+    if (!res.ok) throw new Error(`Contacts fetch failed (${res.status})`);
+    return res.json() as Promise<TrustedContact[]>;
+  }, 1500);
 }
 
 export async function createContact(payload: {
@@ -248,6 +319,7 @@ export async function createContact(payload: {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Failed to save trusted contact (${res.status})`);
   }
+  requestCache.invalidate('contacts:');
   return res.json();
 }
 
@@ -270,22 +342,24 @@ export async function createAlertPreview(payload: {
   return res.json();
 }
 
-/** Synthesize spoken WAV audio using Google Gemini Neural TTS via backend */
-export async function fetchGeminiSpeechAudio(
+/** Synthesize speech with the configured backend provider. */
+export async function fetchSpeechAudio(
   text: string,
   language: LanguageCode,
-): Promise<Blob> {
+  signal?: AbortSignal,
+  voiceVariant: 'default' | 'alternate' = 'default',
+): Promise<{ audio: Blob; provider: string }> {
   const res = await fetch(`${V1}/voice/speak`, {
     method: 'POST',
-    signal: AbortSignal.timeout(7500),
+    signal: signal ?? AbortSignal.timeout(18000),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, language }),
+    body: JSON.stringify({ text, language, voice_variant: voiceVariant }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Gemini speech synthesis failed (${res.status})`);
+    throw new Error(err.detail || `Speech synthesis failed (${res.status})`);
   }
-  return res.blob();
+  return { audio: await res.blob(), provider: res.headers.get('X-Speech-Provider') || 'cloud' };
 }
 
 export async function fetchDailyRoutine(
@@ -293,6 +367,7 @@ export async function fetchDailyRoutine(
   dateStr?: string,
 ): Promise<DailyRoutineResponse> {
   const q = new URLSearchParams({ elder_id: elderId });
+  q.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   if (dateStr) q.set('date', dateStr);
   const res = await fetch(`${V1}/routine?${q.toString()}`);
   if (!res.ok) throw new Error(`Failed to load routine (${res.status})`);
@@ -345,9 +420,8 @@ export async function createAppointment(payload: {
 export async function fetchCheckInStatus(
   elderId: string = 'default_elder',
 ): Promise<WellnessCheckInStatus> {
-  const res = await fetch(
-    `${V1}/checkin/status?elder_id=${encodeURIComponent(elderId)}`,
-  );
+  const params = new URLSearchParams({ elder_id: elderId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+  const res = await fetch(`${V1}/checkin/status?${params.toString()}`);
   if (!res.ok) throw new Error(`Failed to fetch check-in status (${res.status})`);
   return res.json();
 }
@@ -389,9 +463,22 @@ export interface ElderNote {
 }
 
 export async function fetchNotes(limit: number = 50): Promise<ElderNote[]> {
-  const res = await fetch(`${V1}/notes?limit=${limit}`);
-  if (!res.ok) throw new Error(`Failed to load notes (${res.status})`);
-  return res.json();
+  // The reminder poll and the notes views can share one read of the newest 100.
+  const requested = Math.max(100, limit);
+  const notes = await requestCache.read(`notes:${requested}`, async () => {
+    const res = await fetch(`${V1}/notes?limit=${requested}`);
+    if (!res.ok) throw new Error(`Failed to load notes (${res.status})`);
+    return res.json() as Promise<ElderNote[]>;
+  }, 1500);
+  return notes.slice(0, limit);
+}
+
+export async function fetchDueNotes(): Promise<ElderNote[]> {
+  return requestCache.read('notes:due', async () => {
+    const res = await fetch(`${V1}/notes/due`);
+    if (!res.ok) throw new Error(`Failed to load reminders (${res.status})`);
+    return res.json() as Promise<ElderNote[]>;
+  }, 1500);
 }
 
 export async function createNote(payload: {
@@ -408,6 +495,7 @@ export async function createNote(payload: {
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`Failed to save note (${res.status})`);
+  requestCache.invalidate('notes:');
   return res.json();
 }
 
@@ -416,6 +504,7 @@ export async function updateNote(noteId: string, payload: { reminder_at?: string
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error('Could not update item.');
+  requestCache.invalidate('notes:');
   return res.json();
 }
 
@@ -424,4 +513,5 @@ export async function deleteNote(noteId: string): Promise<void> {
     method: 'DELETE',
   });
   if (!res.ok) throw new Error(`Failed to delete note (${res.status})`);
+  requestCache.invalidate('notes:');
 }

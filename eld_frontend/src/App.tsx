@@ -8,11 +8,12 @@ import { ScreenshotCheckModal } from './components/text/ScreenshotCheckModal';
 import { VoiceInteraction } from './components/voice/VoiceInteraction';
 import { useSpeechSynthesis } from './features/voice/useSpeechSynthesis';
 import { useVoiceraVoice } from './features/voice/useVoiceraVoice';
+import { getVoiceVariant, saveVoiceVariant } from './features/voice/voicePreference';
+import { nextUndismissedReminder, reminderKey } from './features/reminders/dueReminder';
 import { useBreakpoint } from './hooks/useBreakpoint';
 import { STRINGS } from './i18n';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
-import { ChatPage } from './pages/Chat';
 import { CheckPage } from './pages/CheckPage';
 import { FamilyDesktop } from './pages/Family.desktop';
 import { FamilyMobile } from './pages/Family.mobile';
@@ -33,7 +34,7 @@ import {
   fetchContacts,
   fetchHealth,
   fetchHistory,
-  fetchNotes,
+  fetchDueNotes,
 } from './services/api';
 import type {
   ActiveTab,
@@ -98,6 +99,10 @@ export function App() {
     const saved = localStorage.getItem('eldershield_speech_speed');
     return saved ? parseFloat(saved) : 0.85;
   });
+  const [voiceVariant, setVoiceVariant] = useState<'default' | 'alternate'>(getVoiceVariant);
+  const [autoDetectLanguage, setAutoDetectLanguage] = useState(() => {
+    try { return localStorage.getItem('eldershield_auto_detect_language') !== 'false'; } catch { return true; }
+  });
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     const saved = localStorage.getItem('eldershield_reduced_motion');
     if (saved !== null) return saved === 'true';
@@ -126,7 +131,7 @@ export function App() {
   const [showScreenshotSheet, setShowScreenshotSheet] = useState(false);
   const [showEmergencyModal, setShowEmergencyModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [dueReminder, setDueReminder] = useState<{ id: string; title: string } | null>(null);
+  const [dueReminder, setDueReminder] = useState<{ key: string; title: string } | null>(null);
   const [dismissedReminders, setDismissedReminders] = useState<string[]>([]);
   const [speakingCardId, setSpeakingCardId] = useState<string | null>(null);
 
@@ -172,9 +177,9 @@ export function App() {
     let active = true;
     const checkReminders = async () => {
       try {
-        const notes = await fetchNotes(100);
-        const due = notes.find((note) => note.reminder_at && !note.completed && !dismissedReminders.includes(note.note_id) && new Date(note.reminder_at).getTime() <= Date.now());
-        if (active) setDueReminder(due ? { id: due.note_id, title: due.title } : null);
+        const notes = await fetchDueNotes();
+        const due = nextUndismissedReminder(notes, dismissedReminders);
+        if (active) setDueReminder(due ? { key: reminderKey(due), title: due.title } : null);
       } catch { /* The schedule page reports connection errors. */ }
     };
     void checkReminders();
@@ -184,12 +189,12 @@ export function App() {
 
   // Voice handler for when speech finishes in overlay
   const handleVoiceTranscriptReady = useCallback(
-    async (finalTranscript: string) => {
+    async (finalTranscript: string, detectedLanguage?: LanguageCode) => {
       if (!finalTranscript.trim()) return;
       stop();
       setVoiceState('analyzing');
       try {
-        const res = await analyzeText(finalTranscript, language);
+        const res = await analyzeText(finalTranscript, detectedLanguage || language);
         setVoiceResult(res);
         setAnalysisResult(res);
         setVoiceState('completed');
@@ -214,6 +219,7 @@ export function App() {
     voiceEnabled: voiceAutoRead,
     isThinking: voiceState === 'analyzing',
     speechRate: speechSpeed,
+    autoDetectLanguage,
     onSendTranscript: handleVoiceTranscriptReady,
   });
 
@@ -351,7 +357,7 @@ export function App() {
               primaryContact={primaryContact}
               useLocalizedNumerals={useLocalizedNumerals}
               speakingCardId={speakingCardId}
-              onStartVoice={handleStartVoice}
+              onStartVoice={() => navigate('/check')}
               onOpenTextCheck={() => navigate('/check')}
               onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
               onGoToLearn={() => navigate('/learn')}
@@ -372,7 +378,7 @@ export function App() {
               primaryContact={primaryContact}
               useLocalizedNumerals={useLocalizedNumerals}
               speakingCardId={speakingCardId}
-              onStartVoice={handleStartVoice}
+              onStartVoice={() => navigate('/check')}
               onOpenTextCheck={() => navigate('/check')}
               onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
               onGoToLearn={() => navigate('/learn')}
@@ -395,6 +401,7 @@ export function App() {
             language={language}
             elderName={elderName}
             primaryContact={primaryContact}
+            autoDetectLanguage={autoDetectLanguage}
             analysisResult={analysisResult}
             isSpeaking={isSpeaking}
             alertSent={alertSent}
@@ -422,6 +429,7 @@ export function App() {
             primaryContact={primaryContact}
             voiceAutoRead={voiceAutoRead}
             speechSpeed={speechSpeed}
+            autoDetectLanguage={autoDetectLanguage}
             initialPrompt={pendingChatPrompt}
             onConsumeInitialPrompt={() => setPendingChatPrompt(null)}
           />
@@ -570,6 +578,7 @@ export function App() {
     if (code === 'mic_denied') return t.toastMicError;
     if (code === 'no_speech') return t.toastNoSpeech;
     if (code === 'unsupported') return t.toastVoiceUnsupported;
+    if (code === 'network') return 'Speech transcription is unavailable. Try again or type your message.';
     return t.toastMicError;
   };
 
@@ -633,7 +642,7 @@ export function App() {
 
       {/* Global Toast Component */}
       <Toast message={toastMessage} onClose={() => setToastMessage(null)} />
-      {dueReminder && <div role="status" className="reminder-banner"><span>Reminder: <strong>{dueReminder.title}</strong></span><button type="button" onClick={() => { navigate('/schedule'); setDismissedReminders((ids) => [...ids, dueReminder.id]); }}>View schedule</button><button type="button" aria-label="Dismiss reminder" onClick={() => setDismissedReminders((ids) => [...ids, dueReminder.id])}>×</button></div>}
+      {dueReminder && <div role="status" className="reminder-banner"><span>Reminder: <strong>{dueReminder.title}</strong></span><button type="button" onClick={() => { navigate('/schedule'); setDismissedReminders((ids) => [...ids, dueReminder.key]); }}>View schedule</button><button type="button" aria-label="Dismiss reminder" onClick={() => setDismissedReminders((ids) => [...ids, dueReminder.key])}>×</button></div>}
 
       {/* Screenshot Modal */}
       <ScreenshotCheckModal
@@ -660,6 +669,8 @@ export function App() {
         fontSize={fontSize}
         voiceAutoRead={voiceAutoRead}
         speechSpeed={speechSpeed}
+        voiceVariant={voiceVariant}
+        autoDetectLanguage={autoDetectLanguage}
         reducedMotion={reducedMotion}
         useLocalizedNumerals={useLocalizedNumerals}
         isDemoMode={isDemoMode}
@@ -676,6 +687,14 @@ export function App() {
         onSpeechSpeedChange={(speed) => {
           setSpeechSpeed(speed);
           localStorage.setItem('eldershield_speech_speed', speed.toString());
+        }}
+        onVoiceVariantChange={(variant) => {
+          setVoiceVariant(variant);
+          saveVoiceVariant(variant);
+        }}
+        onAutoDetectLanguageChange={(enabled) => {
+          setAutoDetectLanguage(enabled);
+          try { localStorage.setItem('eldershield_auto_detect_language', String(enabled)); } catch { /* Keep the current-session choice. */ }
         }}
         onReducedMotionChange={(enabled) => {
           setReducedMotion(enabled);

@@ -56,14 +56,51 @@ class NotesRepository:
         elder_id: str = "default_elder",
         limit: int = 50,
     ) -> list[ElderNoteOut]:
+        memory_docs = [d for d in _MEMORY_NOTES if d.get("elder_id") == elder_id]
         if self.collection is not None:
             try:
                 cursor = self.collection.find({"elder_id": elder_id}).sort("created_at", -1).limit(limit)
                 docs = await cursor.to_list(length=limit)
-                return [ElderNoteOut(**d) for d in docs]
+                # A write may have fallen back to memory while MongoDB was
+                # temporarily unavailable. Keep those notes visible after reads recover.
+                merged = {d["note_id"]: d for d in docs}
+                merged.update({d["note_id"]: d for d in memory_docs})
+                def created_timestamp(note: ElderNoteOut) -> float:
+                    value = note.created_at
+                    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+
+                return sorted((ElderNoteOut(**d) for d in merged.values()), key=created_timestamp, reverse=True)[:limit]
             except Exception:
                 pass
-        return [ElderNoteOut(**d) for d in _MEMORY_NOTES if d.get("elder_id") == elder_id][:limit]
+        return [ElderNoteOut(**d) for d in memory_docs][:limit]
+
+    async def list_due_notes(self, elder_id: str = "default_elder") -> list[ElderNoteOut]:
+        """Return all currently due reminders, including in-memory fallback records."""
+        now = datetime.now(timezone.utc)
+        docs = [d for d in _MEMORY_NOTES if d.get("elder_id") == elder_id]
+        if self.collection is not None:
+            try:
+                stored = await self.collection.find({
+                    "elder_id": elder_id,
+                    "completed": {"$ne": True},
+                    "reminder_at": {"$ne": None, "$lte": now},
+                }).to_list(length=None)
+                merged = {d["note_id"]: d for d in stored}
+                merged.update({d["note_id"]: d for d in docs})
+                docs = list(merged.values())
+            except Exception:
+                pass
+
+        due: list[tuple[datetime, ElderNoteOut]] = []
+        for doc in docs:
+            reminder = doc.get("reminder_at")
+            if not isinstance(reminder, datetime) or doc.get("completed"):
+                continue
+            instant = reminder.replace(tzinfo=timezone.utc) if reminder.tzinfo is None else reminder.astimezone(timezone.utc)
+            if instant <= now:
+                due.append((instant, ElderNoteOut(**doc)))
+        due.sort(key=lambda item: item[0])
+        return [item[1] for item in due]
 
     async def update_note(self, note_id: str, updates: dict, elder_id: str = "default_elder") -> ElderNoteOut | None:
         if self.collection is not None:

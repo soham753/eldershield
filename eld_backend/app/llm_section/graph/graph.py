@@ -63,7 +63,7 @@ async def _run_tools_node(state: AgentState) -> dict:
                     record = await MedicinesRepository(state.get("db")).log_intake(MedicineIntakeCreate(medicine_name=args.get("medicine_name", ""), slot=args.get("slot", "morning"), notes=args.get("notes") or None))
                     res = {"status": "success", "record": record.model_dump(mode="json")}
                 elif name == "get_medicine_schedule":
-                    routine = await MedicinesRepository(state.get("db")).get_daily_routine()
+                    routine = await MedicinesRepository(state.get("db")).get_daily_routine(timezone_name=state.get("user_timezone") or "UTC")
                     res = {"status": "success", "routine": routine.model_dump(mode="json")}
                 elif name == "schedule_doctor_appointment":
                     appointment_time = datetime.fromisoformat(str(args.get("appointment_time", "")).replace("Z", "+00:00"))

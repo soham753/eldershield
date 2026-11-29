@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LanguageCode } from '../../types/api';
 import { useMicAudioLevel } from './useMicAudioLevel';
 import { useSpeechSynthesis } from './useSpeechSynthesis';
-import { fetchHealth, transcribeRecording } from '../../services/api';
+import { subscribeHealth, transcribeRecordingResult } from '../../services/api';
 
 const LANG_BCP47: Record<LanguageCode, string> = {
   gu: 'gu-IN',
@@ -20,7 +20,10 @@ interface UseVoiceraVoiceOptions {
   isThinking?: boolean;
   speechRate?: number;
   silenceTimeoutMs?: number;
-  onSendTranscript: (transcript: string) => void;
+  autoDetectLanguage?: boolean;
+  onPreparingTranscript?: (transcript: string) => void;
+  onCancelTranscript?: () => void;
+  onSendTranscript: (transcript: string, detectedLanguage?: LanguageCode) => void;
 }
 
 export type VoiceErrorCode =
@@ -33,7 +36,7 @@ export type VoiceErrorCode =
 
 /**
  * Unified Voicera voice-to-text & text-to-speech hook:
- * - Web Speech API (continuous + interimResults) with live transcript updates
+ * - Web Speech API with live transcript updates, with cloud STT as a fallback
  * - Real-time Web Audio API audioLevel metering (0.0 to 1.0)
  * - 3.0-second silence auto-send calibrated for senior cadence + 25-second inactivity guard
  * - Safe SpeechSynthesis with utterance retention & Chrome GC prevention
@@ -46,29 +49,37 @@ export function useVoiceraVoice({
   isThinking = false,
   speechRate = 0.85,
   silenceTimeoutMs = 2200,
+  autoDetectLanguage = false,
+  onPreparingTranscript,
+  onCancelTranscript,
   onSendTranscript,
 }: UseVoiceraVoiceOptions) {
   const [isListening, setIsListening] = useState(false);
   const [isResponding, setIsResponding] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const { speak: speakAudio, stop: stopAudio, isSpeaking } = useSpeechSynthesis();
+  const { speak: speakAudio, stop: stopAudio, isSpeaking, speechStatus, speechProvider, retryPlayback } = useSpeechSynthesis();
   const [liveTranscript, setLiveTranscript] = useState('');
   const [voiceError, setVoiceError] = useState<VoiceErrorCode>(null);
   const [silenceSecondsRemaining, setSilenceSecondsRemaining] = useState<number | null>(null);
-  const [deepgramAvailable, setDeepgramAvailable] = useState(false);
+  const [cloudTranscriptionConfigured, setCloudTranscriptionConfigured] = useState(false);
+  const [deepgramConfigured, setDeepgramConfigured] = useState(false);
+  const recognitionActiveRef = useRef(false);
+  const autoDetectTurnRef = useRef(false);
+  const cloudRetryAfterRef = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordingSetupRef = useRef<Promise<void> | null>(null);
   const sessionRef = useRef(0);
   const submittingRef = useRef(false);
+  const transcriptionRequestRef = useRef<AbortController | null>(null);
+  const previousLanguageRef = useRef(language);
   const finishRef = useRef<(submit: boolean) => void>(() => {});
 
-  useEffect(() => {
-    let active = true;
-    fetchHealth().then((health) => { if (active) setDeepgramAvailable(Boolean(health.providers.deepgram_configured)); }).catch(() => {});
-    return () => { active = false; };
-  }, []);
+  useEffect(() => subscribeHealth((health) => {
+    setCloudTranscriptionConfigured(Boolean(health?.providers.deepgram_configured || health?.providers.groq_configured));
+    setDeepgramConfigured(Boolean(health?.providers.deepgram_configured));
+  }), []);
 
   // Real-time microphone audio level (RMS)
   const audioLevel = useMicAudioLevel(isListening);
@@ -91,6 +102,8 @@ export function useVoiceraVoice({
   const isRespondingRef = useRef(isResponding);
   const isListeningRef = useRef(isListening);
   const onSendRef = useRef(onSendTranscript);
+  const onPreparingRef = useRef(onPreparingTranscript);
+  const onCancelRef = useRef(onCancelTranscript);
   const silenceTimeoutRef = useRef(silenceTimeoutMs);
 
   useEffect(() => {
@@ -100,8 +113,10 @@ export function useVoiceraVoice({
     isRespondingRef.current = isResponding;
     isListeningRef.current = isListening;
     onSendRef.current = onSendTranscript;
+    onPreparingRef.current = onPreparingTranscript;
+    onCancelRef.current = onCancelTranscript;
     silenceTimeoutRef.current = silenceTimeoutMs;
-  }, [autoListen, voiceEnabled, isThinking, isResponding, isListening, onSendTranscript, silenceTimeoutMs]);
+  }, [autoListen, voiceEnabled, isThinking, isResponding, isListening, onSendTranscript, onPreparingTranscript, onCancelTranscript, silenceTimeoutMs]);
 
   const browserSupported =
     typeof window !== 'undefined' &&
@@ -109,7 +124,7 @@ export function useVoiceraVoice({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition,
     );
-  const isSupported = browserSupported || (deepgramAvailable && typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia));
+  const isSupported = browserSupported || (cloudTranscriptionConfigured && typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia));
 
   const clearSilenceTimers = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -125,7 +140,8 @@ export function useVoiceraVoice({
 
   const startListening = useCallback(() => {
     if (submittingRef.current) return false;
-    if (!recognitionRef.current && !deepgramAvailable) {
+    if (isListeningRef.current) return true;
+    if (!recognitionRef.current && !cloudTranscriptionConfigured) {
       setVoiceError('unsupported');
       return false;
     }
@@ -138,21 +154,24 @@ export function useVoiceraVoice({
     isManualRecognitionStopRef.current = false;
     const session = ++sessionRef.current;
     submittingRef.current = false;
-
-    if (isListeningRef.current) return true;
+    const canRecord = typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+    const autoTurn = autoDetectLanguage && deepgramConfigured && canRecord;
+    autoDetectTurnRef.current = autoTurn;
+    recognitionActiveRef.current = false;
 
     try {
-      if (recognitionRef.current) {
+      if (recognitionRef.current && !autoTurn) {
         try {
           recognitionRef.current.lang = LANG_BCP47[language];
           recognitionRef.current.start();
+          recognitionActiveRef.current = true;
         } catch (error) {
-          if (!deepgramAvailable) throw error;
+          if (!cloudTranscriptionConfigured) throw error;
         }
       }
       setIsListening(true);
 
-      if (deepgramAvailable && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      if (cloudTranscriptionConfigured && (autoTurn || !browserSupported || Date.now() >= cloudRetryAfterRef.current) && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
         recordingSetupRef.current = navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
           if (session !== sessionRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
           streamRef.current = stream;
@@ -161,7 +180,10 @@ export function useVoiceraVoice({
           recorderRef.current = recorder;
           recorder.ondataavailable = (event) => { if (event.data.size) chunksRef.current.push(event.data); };
           recorder.start();
-        }).catch(() => { if (!recognitionRef.current) { setVoiceError('mic_denied'); setIsListening(false); } });
+        }).catch(() => {
+          recordingSetupRef.current = null;
+          if (!recognitionActiveRef.current) { setVoiceError('mic_denied'); setIsListening(false); }
+        });
       }
 
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
@@ -177,7 +199,7 @@ export function useVoiceraVoice({
     }
     setIsResponding(false);
     return true;
-  }, [clearSilenceTimers, language, deepgramAvailable, stopAudio]);
+  }, [clearSilenceTimers, language, cloudTranscriptionConfigured, deepgramConfigured, autoDetectLanguage, browserSupported, stopAudio]);
 
   // Initialize SpeechRecognition once
   useEffect(() => {
@@ -293,26 +315,66 @@ export function useVoiceraVoice({
 
   // Sync recognition language dynamically when language changes
   useEffect(() => {
+    // Do not continue speaking a reply using the previously selected language.
+    stopAudio();
+    if (previousLanguageRef.current !== language) {
+      previousLanguageRef.current = language;
+      if (isListeningRef.current || submittingRef.current) finishRef.current(false);
+    }
     if (recognitionRef.current) {
       recognitionRef.current.lang = LANG_BCP47[language];
     }
-  }, [language]);
+  }, [language, stopAudio]);
 
   const stopListening = useCallback(
     (submitIfText = true) => {
-      if (submittingRef.current) return;
+      if (submittingRef.current) {
+        if (!submitIfText) {
+          sessionRef.current += 1;
+          transcriptionRequestRef.current?.abort();
+          onCancelRef.current?.();
+          setIsTranscribing(false);
+        }
+        return;
+      }
       submittingRef.current = true;
       isManualRecognitionStopRef.current = true;
       clearSilenceTimers();
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
+      const recognition = recognitionActiveRef.current ? recognitionRef.current : null;
+      recognitionActiveRef.current = false;
+      // The final browser transcript can arrive after stop() is called.
+      const recognitionDone: Promise<void> = submitIfText && recognition && isListeningRef.current && typeof recognition.addEventListener === 'function'
+        ? new Promise((resolve) => {
+            let finished = false;
+            const complete = () => {
+              if (finished) return;
+              finished = true;
+              window.clearTimeout(timeout);
+              recognition.removeEventListener('end', complete);
+              resolve();
+            };
+            const timeout = window.setTimeout(complete, 800);
+            recognition.addEventListener('end', complete, { once: true });
+          })
+        : Promise.resolve();
       try {
-        recognitionRef.current?.stop();
+        recognition?.stop();
       } catch {
         // ignore
       }
       setIsListening(false);
       if (submitIfText) setIsTranscribing(true);
+      let displayedTranscript = false;
+      const displayPending = (text: string) => {
+        if (!displayedTranscript && text.trim()) {
+          displayedTranscript = true;
+          onPreparingRef.current?.(text.trim());
+        }
+      };
+      if (submitIfText) displayPending(transcriptRef.current);
+      else onCancelRef.current?.();
 
       const session = sessionRef.current;
       void (async () => {
@@ -329,16 +391,29 @@ export function useVoiceraVoice({
         recorderRef.current = null;
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
+        await recognitionDone;
         if (session !== sessionRef.current || !submitIfText) return;
         let text = transcriptRef.current.trim();
-        if (recording && recording.size) {
-          try { text = (await transcribeRecording(recording, language, text ? 6000 : 15000)).trim() || text; }
-          catch { /* The browser transcript remains available if cloud transcription fails. */ }
+        let detectedLanguage: LanguageCode | undefined;
+        displayPending(text);
+        let transcriptionFailed = false;
+        // A successful browser transcript is already the final result for this
+        // turn. Only send the recording to cloud STT when no text was captured.
+        if (!text && recording && recording.size) {
+          const controller = new AbortController();
+          transcriptionRequestRef.current = controller;
+          try {
+            const result = await transcribeRecordingResult(recording, language, 15000, controller.signal, autoDetectTurnRef.current);
+            text = (result.transcript || '').trim();
+            if (result.detected_language && ['en', 'gu', 'hi', 'mr', 'ta', 'bn'].includes(result.detected_language)) detectedLanguage = result.detected_language;
+          }
+          catch { if (!controller.signal.aborted) { transcriptionFailed = true; cloudRetryAfterRef.current = Date.now() + 60_000; } /* Keep any browser transcript. */ }
+          finally { if (transcriptionRequestRef.current === controller) transcriptionRequestRef.current = null; }
         }
         if (session !== sessionRef.current) return;
-        if (text) onSendRef.current(text);
-        else setVoiceError('no_speech');
-      })().finally(() => { if (session === sessionRef.current) { submittingRef.current = false; setIsTranscribing(false); } });
+        if (text) onSendRef.current(text, detectedLanguage);
+        else setVoiceError(transcriptionFailed ? 'network' : 'no_speech');
+      })().finally(() => { submittingRef.current = false; if (session === sessionRef.current) setIsTranscribing(false); });
     },
     [clearSilenceTimers, language],
   );
@@ -346,6 +421,7 @@ export function useVoiceraVoice({
   useEffect(() => { finishRef.current = stopListening; }, [stopListening]);
   useEffect(() => () => {
     sessionRef.current += 1;
+    transcriptionRequestRef.current?.abort();
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
@@ -361,8 +437,8 @@ export function useVoiceraVoice({
   }, [isSupported, startListening, stopListening]);
 
   const speakText = useCallback(
-    (text: string, langOverride?: LanguageCode) => {
-      if (!text.trim()) return;
+    (text: string, langOverride?: LanguageCode, onReady?: () => void) => {
+      if (!text.trim()) { onReady?.(); return; }
       isManualStopRef.current = false;
       void speakAudio(text, langOverride || language, speechRate, () => {
         if (isAutoListenRef.current && isVoiceEnabledRef.current && !isManualStopRef.current) {
@@ -370,7 +446,7 @@ export function useVoiceraVoice({
             if (!isListeningRef.current && !isThinkingRef.current) startListening();
           }, 300);
         }
-      });
+      }, onReady);
     },
     [language, speechRate, startListening, speakAudio],
   );
@@ -404,6 +480,9 @@ export function useVoiceraVoice({
     isListening,
     isTranscribing,
     isResponding: isResponding || isSpeaking,
+    speechStatus,
+    speechProvider,
+    retryPlayback,
     liveTranscript,
     audioLevel,
     silenceSecondsRemaining,

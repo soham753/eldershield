@@ -29,6 +29,12 @@ async def list_notes(request: Request, limit: int = 50) -> list[ElderNoteOut]:
     return await repo.list_notes(limit=limit)
 
 
+@router.get("/due", response_model=list[ElderNoteOut])
+async def list_due_notes(request: Request) -> list[ElderNoteOut]:
+    repo = NotesRepository(getattr(request.app.state, "db", None))
+    return await repo.list_due_notes()
+
+
 @router.patch("/{note_id}", response_model=ElderNoteOut)
 async def update_note(note_id: str, payload: ElderNoteUpdate, request: Request) -> ElderNoteOut:
     repo = NotesRepository(getattr(request.app.state, "db", None))

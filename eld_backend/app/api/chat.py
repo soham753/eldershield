@@ -1,6 +1,7 @@
 """Conversational multi-turn safety chat endpoints (JSON + Voicera-style SSE streaming & sessions)."""
 
 from typing import Literal
+from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -81,7 +82,10 @@ async def stream_chat(payload: StreamChatRequest, request: Request) -> Streaming
 
     chat_id = payload.chat_id
     chat_name = payload.chat_name or "New Conversation"
-    if not chat_id:
+    if not payload.save_history:
+        # A private turn uses an ephemeral id and does not create or modify a session.
+        chat_id = chat_id or uuid4().hex[:24]
+    elif not chat_id:
         session = await repo.create_session(title=chat_name, language=lang)
         chat_id = session.chat_id
         chat_name = session.title
@@ -102,6 +106,7 @@ async def stream_chat(payload: StreamChatRequest, request: Request) -> Streaming
             repo=repo,
             user_time=payload.user_time,
             user_timezone=payload.user_timezone,
+            save_history=payload.save_history,
         ),
         media_type="text/event-stream",
         headers={"X-Chat-Id": chat_id},

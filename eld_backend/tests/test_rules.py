@@ -1,5 +1,6 @@
 """Unit tests for deterministic multilingual scam rules and safety floor."""
 
+import pytest
 from app.services.rules import extract_deterministic_rules
 
 
@@ -43,3 +44,21 @@ def test_short_unclear_input_needs_clarification():
     res = extract_deterministic_rules("hello?", "en")
     assert res.risk_level == "LOW_UNCERTAIN"
     assert res.needs_clarification is True
+
+
+@pytest.mark.parametrize("text", [
+    "Never share your OTP with anyone.",
+    "My mother told me never to share my OTP.",
+    "Please do not give your PIN to anybody.",
+])
+def test_standalone_preventive_advice_is_not_classified_as_fraud(text):
+    result = extract_deterministic_rules(text, "en")
+    assert result.risk_level == "LOW_UNCERTAIN"
+    assert result.category == "SAFETY_EDUCATION"
+
+
+def test_advice_does_not_mask_a_separate_suspicious_request():
+    result = extract_deterministic_rules(
+        "Never share your OTP. A caller asked me for my OTP.", "en",
+    )
+    assert result.risk_level == "HIGH"

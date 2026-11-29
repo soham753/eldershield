@@ -32,17 +32,20 @@ def test_analyze_text_digital_arrest_and_history():
     assert hist.json()["total"] >= 1
 
 
-def test_voice_turn_graceful_handling():
+def test_voice_turn_graceful_handling(monkeypatch):
+    from app.services.transcription import TranscriptionResult
+
+    async def unavailable(*args, **kwargs):
+        return TranscriptionResult(transcript="", language="gu", provider="unconfigured")
+
+    monkeypatch.setattr("app.api.voice.transcribe_audio_turn", unavailable)
     resp = client.post(
         "/api/v1/voice/turn",
         data={"language_hint": "gu"},
         files={"audio": ("test.webm", b"RIFF0000WAVEfmt ", "audio/webm")},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["language"] == "gu"
-    assert "risk_level" in data
-    assert data["needs_clarification"] is True or data["risk_level"] == "LOW_UNCERTAIN"
+    assert resp.status_code == 503
+    assert "transcription is unavailable" in resp.json()["detail"].lower()
 
 
 def test_contacts_and_alert_preview_consent():

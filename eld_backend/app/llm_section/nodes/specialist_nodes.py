@@ -11,8 +11,8 @@ from app.llm_section.prompts.agent_prompts import (
     get_scam_audit_prompt,
 )
 from app.llm_section.tools.safety_tools import ALL_AGENT_TOOLS
+from app.llm_section.prompts.local_fallbacks import local_actions, local_fallback
 from app.services.rules import extract_deterministic_rules
-from app.core.config import get_settings
 from app.core.logging import logger
 
 
@@ -33,7 +33,11 @@ async def _stream_with_fallback(
     bind_tools: bool = True,
 ):
     """Stream tokens from Groq/Gemini with automatic provider fallback."""
+    unavailable_providers: set[str] = set()
     for provider_name, base_model in provider.get_primary_and_fallbacks():
+        provider_family = provider_name.split(":", 1)[0]
+        if provider_family in unavailable_providers:
+            continue
         try:
             model = base_model.bind_tools(ALL_AGENT_TOOLS) if bind_tools else base_model  # type: ignore[attr-defined]
             full_msg = None
@@ -45,7 +49,12 @@ async def _stream_with_fallback(
             if full_msg is not None:
                 return full_msg, provider_name
         except Exception as exc:
-            logger.warning("Chat provider %s unavailable (%s)", provider_name, type(exc).__name__)
+            status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning("Chat provider %s unavailable (%s, HTTP status %s)", provider_name, type(exc).__name__, status or "unknown")
+            # An authentication, permission or quota failure affects the provider,
+            # not just the current model. Still try the other provider.
+            if status in (401, 403, 429):
+                unavailable_providers.add(provider_family)
             continue
     return None, None
 
@@ -63,14 +72,7 @@ class CompanionNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=True)
         if response is None:
-            fallback_text = {
-                "gu": "નમસ્તે! હું કવચ છું, તમારો AI સંભાળ અને સુરક્ષા સાથીદાર. (નોંધ: AI API કી રૂપરેખાંકિત નથી; સ્થાનિક સુરક્ષા મોડમાં ચાલી રહ્યું છે). કોઈ શંકાસ્પદ કૉલ કે મેસેજ વિશે મને જણાવો.",
-                "hi": "नमस्ते! मैं कवच हूँ, आपका AI देखभाल और सुरक्षा साथी। (सूचना: AI API की सेट नहीं है; सुरक्षित स्थानीय मोड सक्रिय है)। कोई भी संदिग्ध कॉल या मैसेज आया हो तो मुझे बताएं।",
-                "en": "Namaste! I am Kavach, your AI elder care and safety companion. (Notice: AI API key not set; running in local safety mode). Tell me if you received any suspicious call or message.",
-            }.get(lang, "Namaste! (Notice: AI API key not set; running in local safety mode). How can I help protect you today?")
-            if get_settings().is_ai_configured:
-                fallback_text = "The AI service is currently unavailable. Please try again. Basic safety guidance remains available."
-            response = AIMessage(content=fallback_text)
+            response = AIMessage(content=local_fallback(lang, "companion"))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:
@@ -104,30 +106,16 @@ class ScamAuditNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=True)
         if response is None:
-            text = (
-                f"⚠️ {'AI service unavailable' if get_settings().is_ai_configured else 'AI API key not configured'}. Running rule-based safety evaluation:\n"
-                f"• Risk Level: {assessment.risk_level}\n"
-                f"• Category: {assessment.category}\n"
-                "Advice: Never share OTPs, PINs, passwords, or send money over phone calls or SMS."
-            )
-            response = AIMessage(content=text)
+            key = "scam_high" if assessment.risk_level == "HIGH" else "scam_uncertain"
+            response = AIMessage(content=local_fallback(lang, key))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:
             providers.append(used)
 
-        actions = (
-            [
-                "Disconnect the call immediately.",
-                "Never share OTP or PIN.",
-                "Call 1930 Cyber helpline.",
-            ]
-            if assessment.risk_level == "HIGH"
-            else [
-                "Verify independently before sharing personal details.",
-                "Check official customer support numbers.",
-            ]
-        )
+        actions = local_actions(lang)
+        if assessment.risk_level != "HIGH":
+            actions = actions[:2]
 
         return {
             "messages": [response],
@@ -151,8 +139,7 @@ class EmergencyFamilyNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=True)
         if response is None:
-            text = "Emergency alert: If you shared an OTP or sent money, disconnect immediately and call 1930 Cyber Helpline or alert family."
-            response = AIMessage(content=text)
+            response = AIMessage(content=local_fallback(lang, "emergency"))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:
@@ -163,11 +150,7 @@ class EmergencyFamilyNode:
             "active_node": "emergency_family_node",
             "risk_level": "HIGH",
             "category": "EMERGENCY_ASSISTANCE",
-            "recommended_actions": [
-                "Disconnect the call immediately.",
-                "Call 1930 Cybercrime helpline.",
-                "Alert a trusted family member.",
-            ],
+            "recommended_actions": local_actions(lang),
             "providers_used": providers,
         }
 
@@ -183,9 +166,7 @@ class EducationNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=False)
         if response is None:
-            response = AIMessage(
-                content="Remember: Police, CBI, and banks never ask for OTPs or urgent money transfers over calls."
-            )
+            response = AIMessage(content=local_fallback(lang, "education"))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:
@@ -212,12 +193,7 @@ class HealthRoutineNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=True)
         if response is None:
-            fallback = {
-                "gu": "મેં તમારી દિનચર્યા વિગતો નોંધી લીધી છે. (નોંધ: AI API કી સેટ નથી; સ્થાનિક મોડ સક્રિય છે). નિયમિત પાણી પીવાનું ભૂલતા નહીં.",
-                "hi": "मैंने आपकी दिनचर्या नोट कर ली है। (सूचना: AI API की सेट नहीं है; स्थानीय मोड सक्रिय है)। समय पर पानी जरूर पिएं।",
-                "en": "I could not save your routine because the AI service is unavailable. Please use the routine screen to record it.",
-            }.get(lang, "I have noted your routine. (Notice: AI API key not set). Take good care of your health.")
-            response = AIMessage(content="The AI service is unavailable. I could not save your routine; use the routine screen to record it.")
+            response = AIMessage(content=local_fallback(lang, "health"))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:
@@ -243,12 +219,7 @@ class MessageSimplifierNode:
 
         response, used = await _stream_with_fallback(self.provider, msgs, bind_tools=True)
         if response is None:
-            fallback = {
-                "gu": "આ સંદેશ સરળ શબ્દોમાં કહે છે કે કોઈ અજાણ્યા સાથે ઓટીપી શેર કરશો નહીં. જો શંકા હોય તો કુટુંબને જણાવો.",
-                "hi": "यह संदेश सरल शब्दों में कहता है कि किसी अनजान व्यक्ति से ओटीपी साझा न करें। यदि संदेह हो तो परिवार को बताएं।",
-                "en": "I cannot interpret this message without the AI service. Do not share OTPs or passwords; verify it independently.",
-            }.get(lang, "This message does not require you to share passwords or money.")
-            response = AIMessage(content="I cannot interpret this message without the AI service. Verify it independently and do not share OTPs or passwords.")
+            response = AIMessage(content=local_fallback(lang, "simplifier"))
 
         providers = list(state.get("providers_used", []))
         if used and used not in providers:

@@ -9,6 +9,7 @@ import {
 import { formatTemplate, STRINGS } from '../../i18n';
 import type { LanguageCode, ScamAnalysisResult } from '../../types/api';
 import { GuardianCharacter } from '../character/GuardianCharacter';
+import { MarkdownView } from './MarkdownView';
 
 export interface VerdictCardProps {
   result: ScamAnalysisResult;
@@ -92,7 +93,9 @@ export function VerdictCard({
 
         <div>
           <h2>{title}</h2>
-          <p>{result.explanation}</p>
+          <div className="text-sm opacity-95">
+            <MarkdownView content={result.explanation} />
+          </div>
         </div>
       </div>
 

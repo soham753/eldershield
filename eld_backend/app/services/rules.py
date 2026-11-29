@@ -105,6 +105,17 @@ RULE_PATTERNS: list[tuple[str, str, RiskLevel, str, list[str]]] = [
 def extract_deterministic_rules(text: str, language: LanguageCode) -> RuleAssessment:
     """Evaluate text with deterministic fraud rules. High-risk rules cannot be overridden."""
     cleaned = text.strip()
+    # A standalone safety reminder is not a request to disclose a secret.
+    # Keep this intentionally narrow: additional context is still assessed normally.
+    if language == "en" and re.fullmatch(
+        r"(?:(?:my\s+(?:mother|father|family|friend)\s+told\s+me|please)\s+)?"
+        r"(?:never(?:\s+to)?|do\s+not|don't)\s+(?:share|give|disclose)\s+"
+        r"(?:(?:your|my|the|any)\s+)?(?:otp|pin|password)"
+        r"(?:\s+(?:with|to)\s+(?:anyone|anybody|someone))?[.!\s]*",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return RuleAssessment(risk_level="LOW_UNCERTAIN", category="SAFETY_EDUCATION")
     if len(cleaned.split()) < 3 and not re.search(r"(otp|ઓટીપી|ओटीपी|ஓடிபி|ওটিপি|scam|police|પોલીસ|पुलिस)", cleaned, re.I):
         return RuleAssessment(
             risk_level="LOW_UNCERTAIN",

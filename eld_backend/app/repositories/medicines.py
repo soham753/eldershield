@@ -1,8 +1,9 @@
 """Repository for medicine schedules and daily senior intake logs with MongoDB persistence."""
 
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from uuid import uuid4
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.core.timezones import as_utc, get_timezone, utc_now
 from app.schemas.routine import (
     DailyRoutineResponse,
     DailySlotStatus,
@@ -50,8 +51,9 @@ class MedicinesRepository:
             notes=doc.get("notes"),
         )
 
-    async def get_daily_routine(self, elder_id: str = "default_elder", date_str: str | None = None) -> DailyRoutineResponse:
-        today_date = date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    async def get_daily_routine(self, elder_id: str = "default_elder", date_str: str | None = None, timezone_name: str = "UTC") -> DailyRoutineResponse:
+        user_tz = get_timezone(timezone_name)
+        today_date = date_str or utc_now().astimezone(user_tz).strftime("%Y-%m-%d")
 
         # Get schedule
         schedule_items = _DEFAULT_SCHEDULE
@@ -74,11 +76,21 @@ class MedicinesRepository:
             slot: MedicineSlot = item.get("slot", "morning")
             slot_map[slot].append(item["name"])
 
-        # Check intake records for today
+        # Translate the user's local day to UTC for the database query.
+        day = datetime.strptime(today_date, "%Y-%m-%d").date()
+        day_start = datetime.combine(day, time.min, tzinfo=user_tz).astimezone(timezone.utc)
+        day_end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=user_tz).astimezone(timezone.utc)
         intakes = _MEMORY_INTAKES
         if self.db is not None:
             try:
-                intakes = await self.db.medicine_intakes.find({"elder_id": elder_id}).to_list(length=100)
+                docs = await self.db.medicine_intakes.find({
+                    "elder_id": elder_id,
+                    "taken_at": {"$gte": day_start, "$lt": day_end},
+                }).to_list(length=None)
+                # Keep failed-write fallback records visible after database recovery.
+                merged = {str(doc["_id"]): doc for doc in docs}
+                merged.update({str(doc["_id"]): doc for doc in _MEMORY_INTAKES})
+                intakes = list(merged.values())
             except Exception:
                 intakes = _MEMORY_INTAKES
 
@@ -86,7 +98,11 @@ class MedicinesRepository:
         for log in intakes:
             if log.get("elder_id") != elder_id:
                 continue
-            log_date = log["taken_at"].strftime("%Y-%m-%d") if isinstance(log["taken_at"], datetime) else str(log["taken_at"])[:10]
+            taken_at = log["taken_at"]
+            if isinstance(taken_at, datetime):
+                log_date = as_utc(taken_at).astimezone(user_tz).strftime("%Y-%m-%d")
+            else:
+                log_date = str(taken_at)[:10]
             if log_date == today_date:
                 slot_intakes[log["slot"]] = log
 

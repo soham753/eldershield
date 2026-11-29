@@ -27,14 +27,14 @@ export const bn = {
   // Console Hero & Home Screen
   consoleHeading: 'নমস্কার। আজ আমি কী পরীক্ষা করব?',
   consolePrompt:
-    'কল, SMS বা WhatsApp বার্তা সম্পর্কে বলুন। আমি বলে দেব এটি জালিয়াতি কি না এবং এরপর কী করতে হবে।',
+    'কল, SMS বা WhatsApp বার্তা সম্পর্কে বলুন। আমি সতর্কতার লক্ষণ ও পরবর্তী পদক্ষেপ বুঝতে সাহায্য করব।',
   micButtonText: 'কথা বলে জানান',
   micButtonSub: 'ট্যাপ করুন এবং বলুন। টাইপ করার প্রয়োজন নেই',
   typeInsteadBtnText: 'টাইপ করুন',
-  emergency1930: 'জরুরি 1930',
+  emergency1930: 'সাইবার অপরাধ 1930',
   goodToSeeYou: 'স্বাগতম',
   protectionActiveSubtitle:
-    'আপনার সুরক্ষা চালু আছে। এখন কোনো চিন্তার কারণ নেই।',
+    'সন্দেহজনক বার্তা পরীক্ষা করুন বা আপনার দৈনন্দিন রুটিন দেখুন।',
 
   // Statistics
   statsChecksDone: 'মোট যাচাই',
@@ -230,8 +230,8 @@ export const bn = {
   tapAndSpeakHint: 'ট্যাপ করুন এবং বলুন। টাইপ করার প্রয়োজন নেই',
   riskDanger: 'বিপজ্জনক',
   riskCaution: 'সন্দেহজনক',
-  riskSafe: 'নিরাপদ',
-  call1930Short: 'জরুরি 1930',
+  riskSafe: 'অনিশ্চিত',
+  call1930Short: 'সাইবার অপরাধ 1930',
   textCheckTitle: 'বার্তা বা কল পরীক্ষা করুন',
   textCheckInstruction: 'বলুন বা লিখুন। কয়েক সেকেন্ডের মধ্যে স্পষ্ট উত্তর পান।',
   closeBtn: 'বন্ধ করুন',

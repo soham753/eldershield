@@ -22,16 +22,15 @@ class Settings(BaseSettings):
     groq_stt_fallback_model: str = "whisper-large-v3"
     groq_timeout_seconds: float = 12.0
 
-    # Google Gemini credentials & speech models
+    # Google Gemini credentials & language model
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
-    gemini_tts_model: str = "gemini-2.5-flash-preview-tts"
-    gemini_tts_fallback_model: str = "gemini-3.8-flash-tts"
     gemini_timeout_seconds: float = 12.0
 
     deepgram_api_key: str = ""
     deepgram_stt_model: str = "nova-3"
     deepgram_timeout_seconds: float = 12.0
+    deepgram_tts_deadline_seconds: float = 15.0
 
     # MongoDB Atlas connection (leave blank for instant in-memory Demo Mode)
     mongodb_uri: str = ""

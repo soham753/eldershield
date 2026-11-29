@@ -3,6 +3,7 @@
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.core.timezones import as_utc, get_timezone, utc_now
 from app.schemas.checkin import CheckInStatusResponse, WellnessCheckInCreate, WellnessCheckInOut
 
 # In-memory store for wellness check-ins (no dummy data)
@@ -43,17 +44,22 @@ class CheckInsRepository:
             notes=doc.get("notes"),
         )
 
-    async def get_status(self, elder_id: str = "default_elder") -> CheckInStatusResponse:
-        today_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    async def get_status(self, elder_id: str = "default_elder", timezone_name: str = "UTC") -> CheckInStatusResponse:
+        user_tz = get_timezone(timezone_name)
+        today = utc_now().astimezone(user_tz).date()
 
         checkins = _MEMORY_CHECKINS
         if self.db is not None:
             try:
-                checkins = await self.db.wellness_checkins.find({"elder_id": elder_id}).sort("checkin_time", -1).to_list(length=10)
+                stored = await self.db.wellness_checkins.find({"elder_id": elder_id}).sort("checkin_time", -1).to_list(length=None)
+                merged = {str(item["_id"]): item for item in stored}
+                merged.update({str(item["_id"]): item for item in _MEMORY_CHECKINS})
+                checkins = list(merged.values())
             except Exception:
                 checkins = _MEMORY_CHECKINS
 
         elder_checkins = [c for c in checkins if c.get("elder_id") == elder_id]
+        elder_checkins.sort(key=lambda c: as_utc(c["checkin_time"]), reverse=True)
 
         if not elder_checkins:
             return CheckInStatusResponse(
@@ -65,12 +71,11 @@ class CheckInsRepository:
 
         last = elder_checkins[0]
         last_time = last["checkin_time"]
-        last_date = last_time.strftime("%Y-%m-%d") if isinstance(last_time, datetime) else str(last_time)[:10]
+        last_date = as_utc(last_time).astimezone(user_tz).date()
+        is_today = last_date == today
 
-        is_today = last_date == today_date
-
-        dates = {c["checkin_time"].date() for c in elder_checkins if isinstance(c.get("checkin_time"), datetime)}
-        day = datetime.now(timezone.utc).date()
+        dates = {as_utc(c["checkin_time"]).astimezone(user_tz).date() for c in elder_checkins if isinstance(c.get("checkin_time"), datetime)}
+        day = today
         if day not in dates:
             day -= timedelta(days=1)
         streak = 0

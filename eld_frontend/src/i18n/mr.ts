@@ -27,14 +27,14 @@ export const mr = {
   // Console Hero & Home Screen
   consoleHeading: 'नमस्कार. मी आज काय तपासू?',
   consolePrompt:
-    'कॉल, SMS किंवा WhatsApp संदेशाबद्दल सांगा. मी सांगेन की ही फसवणूक आहे का आणि पुढे काय करावे.',
+    'कॉल, SMS किंवा WhatsApp संदेशाबद्दल सांगा. मी धोक्याची चिन्हे आणि पुढील पावले समजावण्यास मदत करेन.',
   micButtonText: 'बोलून सांगा',
   micButtonSub: 'टॅप करा आणि बोला. टाईप करण्याची गरज नाही',
   typeInsteadBtnText: 'टाईप करा',
-  emergency1930: 'तातडीची मदत 1930',
+  emergency1930: 'सायबर गुन्हे 1930',
   goodToSeeYou: 'स्वागत आहे',
   protectionActiveSubtitle:
-    'तुमचे संरक्षण सुरू आहे. सध्या कशाचीही काळजी करण्याची गरज नाही.',
+    'संशयास्पद संदेश तपासा किंवा तुमची दिनचर्या पहा.',
 
   // Statistics
   statsChecksDone: 'तपासण्या',
@@ -230,8 +230,8 @@ export const mr = {
   tapAndSpeakHint: 'टॅप करा आणि बोला. टाईप करण्याची गरज नाही',
   riskDanger: 'धोकादायक',
   riskCaution: 'संशयास्पद',
-  riskSafe: 'सुरक्षित',
-  call1930Short: 'आणीबाणी 1930',
+  riskSafe: 'अनिश्चित',
+  call1930Short: 'सायबर गुन्हे 1930',
   textCheckTitle: 'संदेश किंवा कॉल तपासा',
   textCheckInstruction: 'बोला किंवा टाईप करा. काही सेकंदात स्पष्ट उत्तर मिळवा.',
   closeBtn: 'बंद करा',

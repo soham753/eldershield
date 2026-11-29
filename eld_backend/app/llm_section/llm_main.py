@@ -114,9 +114,10 @@ async def stream_chat_with_ai(
     repo: ChatsRepository,
     user_time: str | None = None,
     user_timezone: str | None = None,
+    save_history: bool = True,
 ):
     """Stream SSE text tokens from active specialist LangGraph node, then emit |META| and |TITLE|."""
-    prev_msgs = await repo.list_messages(chat_id=chat_id, limit=10)
+    prev_msgs = await repo.list_messages(chat_id=chat_id, limit=10) if save_history else []
     previous_chat = [
         {"user_message": m.user_message, "ai_response": m.ai_response}
         for m in prev_msgs
@@ -172,16 +173,17 @@ async def stream_chat_with_ai(
     recommended_actions: list[str] = (final_output or {}).get("recommended_actions", [])
     providers_used: list[str] = (final_output or {}).get("providers_used", [])
 
-    await repo.save_message(
-        chat_id=chat_id,
-        user_message=user_message,
-        ai_response=full_response,
-        risk_level=risk_level,
-        category=category,
-        indicators=indicators,
-        recommended_actions=recommended_actions,
-        providers_used=providers_used,
-    )
+    if save_history:
+        await repo.save_message(
+            chat_id=chat_id,
+            user_message=user_message,
+            ai_response=full_response,
+            risk_level=risk_level,
+            category=category,
+            indicators=indicators,
+            recommended_actions=recommended_actions,
+            providers_used=providers_used,
+        )
 
     meta_payload = {
         "chat_id": chat_id,
@@ -196,7 +198,7 @@ async def stream_chat_with_ai(
     }
     yield f"\n|META|:{json.dumps(meta_payload, ensure_ascii=False)}"
 
-    if chat_name in ("New Conversation", "NewChat", "") and full_response:
+    if save_history and chat_name in ("New Conversation", "NewChat", "") and full_response:
         try:
             title = await asyncio.wait_for(
                 generate_chat_title(chat_id, user_message, full_response, language, repo),

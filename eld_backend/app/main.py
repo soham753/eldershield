@@ -62,7 +62,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Chat-Id"],
+    expose_headers=["X-Chat-Id", "X-Speech-Provider"],
 )
 
 app.include_router(health.router, prefix=settings.api_v1_prefix)
@@ -74,3 +74,16 @@ app.include_router(contacts.router, prefix=settings.api_v1_prefix)
 app.include_router(routine.router, prefix=settings.api_v1_prefix)
 app.include_router(checkin.router, prefix=settings.api_v1_prefix)
 app.include_router(notes.router, prefix=settings.api_v1_prefix)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=True,
+        reload_dirs=[str(Path(__file__).resolve().parent)],
+    )

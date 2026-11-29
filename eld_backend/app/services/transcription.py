@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import httpx
+from deepgram import AsyncDeepgramClient
 from groq import AsyncGroq
 from app.core.config import get_settings
 from app.core.logging import logger
@@ -13,39 +14,46 @@ class TranscriptionResult:
     transcript: str
     language: LanguageCode
     provider: str
+    detected_language: LanguageCode | None = None
 
 
 async def transcribe_audio_turn(
     audio_bytes: bytes,
     filename: str,
     language_hint: LanguageCode | None = None,
+    auto_detect: bool = False,
 ) -> TranscriptionResult:
     """Transcribe a single bounded audio utterance via Groq Whisper with whisper-large-v3-turbo and whisper-large-v3 fallback."""
     settings = get_settings()
     hint: LanguageCode = language_hint if language_hint in ("gu", "hi", "en", "mr", "ta", "bn") else "gu"
 
+    deepgram_failed = False
     if settings.is_deepgram_configured:
         try:
             async with httpx.AsyncClient(timeout=settings.deepgram_timeout_seconds) as client:
-                response = await client.post(
-                    "https://api.deepgram.com/v1/listen",
-                    params={"model": settings.deepgram_stt_model, "language": "multi", "language_hint": hint, "smart_format": "true"},
-                    headers={"Authorization": f"Token {settings.deepgram_api_key.strip()}", "Content-Type": "application/octet-stream"},
-                    content=audio_bytes,
+                deepgram = AsyncDeepgramClient(api_key=settings.deepgram_api_key.strip(), httpx_client=client, max_retries=0)
+                response = await deepgram.listen.v1.media.transcribe_file(
+                    request=audio_bytes, model=settings.deepgram_stt_model,
+                    language="multi" if auto_detect else hint, smart_format=True,
                 )
-                response.raise_for_status()
-                alternative = response.json()["results"]["channels"][0]["alternatives"][0]
-                text = (alternative.get("transcript") or "").strip()
+                alternative = response.results.channels[0].alternatives[0]
+                text = (alternative.transcript or "").strip()
                 if text:
-                    return TranscriptionResult(transcript=text, language=hint, provider="deepgram")
+                    languages = alternative.languages or []
+                    candidate = str(languages[0]).lower().split('-')[0] if languages else ''
+                    detected = candidate if candidate in ("gu", "hi", "en", "mr", "ta", "bn") else None
+                    return TranscriptionResult(transcript=text, language=detected or hint, provider="deepgram", detected_language=detected)  # type: ignore[arg-type]
+                return TranscriptionResult(transcript="", language=hint, provider="no_speech")
         except Exception as exc:
-            logger.warning("Deepgram transcription unavailable (%s); trying Whisper.", type(exc).__name__)
+            deepgram_failed = True
+            status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning("Deepgram transcription unavailable (%s, HTTP status %s); trying Whisper.", type(exc).__name__, status or "unknown")
 
     if not settings.is_groq_configured:
         return TranscriptionResult(
             transcript="",
             language=hint,
-            provider="unconfigured",
+            provider="error" if deepgram_failed else "unconfigured",
         )
 
     client = AsyncGroq(
@@ -66,7 +74,7 @@ async def transcribe_audio_turn(
                 "model": model_name,
                 "response_format": "verbose_json",
             }
-            if language_hint in ("gu", "hi", "en", "mr", "ta", "bn"):
+            if not auto_detect and language_hint in ("gu", "hi", "en", "mr", "ta", "bn"):
                 kwargs["language"] = language_hint
 
             result = await client.audio.transcriptions.create(**kwargs)
@@ -88,7 +96,7 @@ async def transcribe_audio_turn(
             continue
 
     if last_error:
-        logger.error("All Whisper transcription attempts failed: %s", last_error)
+        logger.error("All Whisper transcription attempts failed (%s).", type(last_error).__name__)
 
     return TranscriptionResult(
         transcript="",

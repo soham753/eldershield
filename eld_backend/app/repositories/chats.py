@@ -171,11 +171,11 @@ class ChatsRepository:
             try:
                 docs = (
                     await self.db.chat_messages.find({"chat_id": chat_id})
-                    .sort("created_at", 1)
+                    .sort("created_at", -1)
                     .limit(limit)
                     .to_list(length=limit)
                 )
-                return [_to_message_out(d) for d in docs]
+                return [_to_message_out(d) for d in reversed(docs)]
             except Exception:
                 pass
 

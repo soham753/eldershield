@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bell, CalendarDays, CheckCircle2, FileText, Trash2 } from 'lucide-react';
+import { MarkdownView } from '../components/common/MarkdownView';
 import { createNote, deleteNote, fetchNotes, updateNote, type ElderNote } from '../services/api';
 
 export function NotesPage({ mode }: { mode: 'notes' | 'schedule' }) {
@@ -51,7 +52,7 @@ export function NotesPage({ mode }: { mode: 'notes' | 'schedule' }) {
         {error && <p role="alert" className="text-bad">{error} <button type="button" onClick={refresh} className="underline">Retry</button></p>}
         {!displayed.length && !error && <p className="routine-empty">{isSchedule ? 'No tasks or reminders yet. Add one here or ask the assistant.' : 'No notes yet. Create one here or ask the assistant to remember something.'}</p>}
         <div className="flex flex-col gap-3">{displayed.map((item) => <article key={item.note_id} className="note-item">
-          <div className="flex items-start justify-between gap-3"><div><div className="flex items-center gap-2">{item.is_task ? <CalendarDays size={19} /> : <FileText size={19} />}<strong>{item.title}</strong></div><p className="text-mut mt-2 whitespace-pre-wrap">{item.content}</p></div><button type="button" aria-label={`Delete ${item.title}`} onClick={async () => { try { await deleteNote(item.note_id); await refresh(); } catch { setError('Could not delete item.'); } }}><Trash2 size={19} /></button></div>
+          <div className="flex items-start justify-between gap-3"><div><div className="flex items-center gap-2">{item.is_task ? <CalendarDays size={19} /> : <FileText size={19} />}<strong>{item.title}</strong></div><div className="text-mut mt-2 text-sm"><MarkdownView content={item.content} /></div></div><button type="button" aria-label={`Delete ${item.title}`} onClick={async () => { try { await deleteNote(item.note_id); await refresh(); } catch { setError('Could not delete item.'); } }}><Trash2 size={19} /></button></div>
           {item.reminder_at && <p className="note-reminder"><Bell size={16} /> {new Date(item.reminder_at).toLocaleString()}</p>}
           <label className="note-reminder-label">{item.reminder_at ? 'Change reminder' : 'Set reminder'}<input type="datetime-local" onChange={(e) => void editReminder(item, e.target.value)} /></label>
           {item.reminder_at && <button type="button" className="text-sm text-blue underline" onClick={() => void editReminder(item, '')}>Remove reminder</button>}

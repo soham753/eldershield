@@ -18,6 +18,8 @@ interface SettingsViewProps {
   fontSize: 'normal' | 'large' | 'xlarge';
   voiceAutoRead: boolean;
   speechSpeed: number;
+  voiceVariant: 'default' | 'alternate';
+  autoDetectLanguage: boolean;
   reducedMotion: boolean;
   useLocalizedNumerals: boolean;
   isDemoMode: boolean;
@@ -26,6 +28,8 @@ interface SettingsViewProps {
   onFontSizeChange: (size: 'normal' | 'large' | 'xlarge') => void;
   onVoiceAutoReadChange: (enabled: boolean) => void;
   onSpeechSpeedChange: (speed: number) => void;
+  onVoiceVariantChange: (variant: 'default' | 'alternate') => void;
+  onAutoDetectLanguageChange: (enabled: boolean) => void;
   onReducedMotionChange: (enabled: boolean) => void;
   onLocalizedNumeralsChange: (enabled: boolean) => void;
   onGoToFamily: () => void;
@@ -39,6 +43,8 @@ export function SettingsView({
   fontSize,
   voiceAutoRead,
   speechSpeed,
+  voiceVariant,
+  autoDetectLanguage,
   reducedMotion,
   useLocalizedNumerals,
   onLanguageChange,
@@ -46,6 +52,8 @@ export function SettingsView({
   onFontSizeChange,
   onVoiceAutoReadChange,
   onSpeechSpeedChange,
+  onVoiceVariantChange,
+  onAutoDetectLanguageChange,
   onReducedMotionChange,
   onLocalizedNumeralsChange,
   onClose,
@@ -83,7 +91,7 @@ export function SettingsView({
               <span>{t.languageLabel}</span>
             </label>
             <div className="seg bg-mist p-1">
-              {(['gu', 'hi', 'en'] as LanguageCode[]).map((code) => {
+              {(['gu', 'hi', 'en', 'mr', 'ta', 'bn'] as LanguageCode[]).map((code) => {
                 const isSelected = language === code;
                 return (
                   <button
@@ -153,7 +161,21 @@ export function SettingsView({
             />
           </label>
 
+          <div>
+            <label htmlFor="speech-voice" className="block text-xs font-bold text-mut mb-2">Assistant voice</label>
+            <select id="speech-voice" value={voiceVariant} onChange={(event) => onVoiceVariantChange(event.target.value === 'alternate' ? 'alternate' : 'default')} className="w-full rounded-xl border border-line p-3 text-sm">
+              <option value="default">{({ en: 'Haley', gu: 'Bhavna', hi: 'Anjali', mr: 'Pooja', ta: 'Kavya', bn: 'Afsana' })[language]}</option>
+              <option value="alternate">{({ en: 'Meena', gu: 'Hetal', hi: 'Ajay', mr: 'Pratik', ta: 'Gokul', bn: 'Mamun' })[language]}</option>
+            </select>
+            <p className="mt-1 text-xs text-mut">Saved on this device. Browser fallback voices may sound different.</p>
+          </div>
+
           {/* Speech Speed Toggle */}
+          <label className="toggle">
+            <span className="font-medium">Detect spoken language automatically <span className="block text-xs text-mut">Uses Deepgram when available. Tap the microphone again when finished.</span></span>
+            <input type="checkbox" checked={autoDetectLanguage} onChange={(event) => onAutoDetectLanguageChange(event.target.checked)} />
+          </label>
+
           <div>
             <label className="block text-xs font-bold text-mut mb-2">
               {t.speakingSpeedTitle}

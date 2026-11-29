@@ -9,6 +9,7 @@ from app.llm_section.graph.graph import _route_after_specialist, _route_back_aft
 from app.llm_section.nodes.router_node import _heuristic_route
 from app.repositories.appointments import AppointmentsRepository
 from app.repositories.medicines import MedicinesRepository
+from app.llm_section.nodes.specialist_nodes import _stream_with_fallback
 
 
 def test_high_risk_rule_cannot_be_explained_as_safe():
@@ -51,3 +52,29 @@ def test_ai_care_tools_use_app_repositories():
         assert any(s.is_taken and 'Regression medicine' in s.medicines for s in (await MedicinesRepository(None).get_daily_routine()).slots)
         assert any(a.doctor_name == 'Regression doctor' for a in await AppointmentsRepository(None).list_appointments())
     asyncio.run(run())
+
+
+def test_auth_failure_skips_other_models_from_same_provider():
+    calls = []
+
+    class AuthError(Exception):
+        status_code = 401
+
+    class Model:
+        def __init__(self, name, fail=False):
+            self.name, self.fail = name, fail
+
+        async def astream(self, messages):
+            calls.append(self.name)
+            if self.fail:
+                raise AuthError()
+            yield AIMessage(content="fallback works")
+
+    class Provider:
+        def get_primary_and_fallbacks(self):
+            return [("groq:first", Model("first", True)), ("groq:second", Model("second")), ("gemini", Model("gemini"))]
+
+    result, provider = asyncio.run(_stream_with_fallback(Provider(), [], bind_tools=False))
+    assert result.content == "fallback works"
+    assert provider == "gemini"
+    assert calls == ["first", "gemini"]
