@@ -12,6 +12,8 @@ const reactUrl = asUrl(`
 `);
 const micUrl = asUrl('export const useMicAudioLevel = () => 0;');
 const speechUrl = asUrl('export const useSpeechSynthesis = () => ({ speak() {}, stop() {}, isSpeaking: false, speechStatus: "idle", speechProvider: "", retryPlayback() {} });');
+const silenceSource = await readFile(new URL('../src/features/voice/silenceDetector.ts', import.meta.url), 'utf8');
+const silenceUrl = asUrl(ts.transpileModule(silenceSource, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText);
 const apiUrl = asUrl(`
   export const subscribeHealth = () => () => {};
   export const transcribeRecordingResult = (...args) => globalThis.__transcribe(...args);
@@ -21,6 +23,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
   .replace("from 'react'", `from '${reactUrl}'`)
   .replace("from './useMicAudioLevel'", `from '${micUrl}'`)
   .replace("from './useSpeechSynthesis'", `from '${speechUrl}'`)
+  .replace("from './silenceDetector'", `from '${silenceUrl}'`)
   .replace("from '../../services/api'", `from '${apiUrl}'`);
 const { useVoiceraVoice } = await import(asUrl(compiled));
 const flush = () => new Promise((resolve) => setImmediate(resolve));

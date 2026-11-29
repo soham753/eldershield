@@ -9,6 +9,7 @@ from groq import AsyncGroq
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.schemas.analysis import LanguageCode, RiskLevel, ThreatIndicator
+from app.llm_section.prompts.spoken_style import SPOKEN_STYLE
 
 RISK_RANK: dict[RiskLevel, int] = {
     "LOW_UNCERTAIN": 0,
@@ -63,7 +64,7 @@ Return ONLY valid JSON matching this schema:
   "explanation": "string",
   "recommended_actions": ["string"],
   "needs_clarification": false
-}"""
+}""" + "\n\nSpoken style applies only to the text fields; preserve the required JSON structure.\n" + SPOKEN_STYLE
 
 
 CHAT_SYSTEM_PROMPT = """You are ElderShield (Kavach), a warm, patient, conversational AI safety companion for senior citizens in India.
@@ -87,7 +88,7 @@ Return ONLY valid JSON:
   "indicators": [{"name": "string", "evidence": "string"}],
   "recommended_actions": ["string"],
   "suggested_replies": ["string"]
-}"""
+}""" + "\n\nSpoken style applies only to the text fields; preserve the required JSON structure.\n" + SPOKEN_STYLE
 
 
 def _strip_json_fences(raw: str) -> str:

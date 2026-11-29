@@ -35,12 +35,27 @@ async def transcribe_audio_turn(
                 response = await deepgram.listen.v1.media.transcribe_file(
                     request=audio_bytes, model=settings.deepgram_stt_model,
                     language="multi" if auto_detect else hint, smart_format=True,
+                    language_hint=hint if auto_detect else None,
                 )
                 alternative = response.results.channels[0].alternatives[0]
                 text = (alternative.transcript or "").strip()
                 if text:
                     languages = alternative.languages or []
                     candidate = str(languages[0]).lower().split('-')[0] if languages else ''
+                    # Nova multilingual can confuse Gujarati with Urdu. If the
+                    # user selected Gujarati, recover using Gujarati-only STT
+                    # rather than submitting a transcript in the wrong script.
+                    arabic_script = any('\u0600' <= char <= '\u06ff' for char in text)
+                    if auto_detect and hint == "gu" and (candidate == "ur" or arabic_script):
+                        logger.info("Retrying speech transcription with the selected Gujarati language.")
+                        retry = await deepgram.listen.v1.media.transcribe_file(
+                            request=audio_bytes, model=settings.deepgram_stt_model,
+                            language="gu", smart_format=True,
+                        )
+                        corrected = (retry.results.channels[0].alternatives[0].transcript or "").strip()
+                        if not corrected or any('\u0600' <= char <= '\u06ff' for char in corrected):
+                            return TranscriptionResult(transcript="", language=hint, provider="error")
+                        return TranscriptionResult(transcript=corrected, language=hint, provider="deepgram:language-retry")
                     detected = candidate if candidate in ("gu", "hi", "en", "mr", "ta", "bn") else None
                     return TranscriptionResult(transcript=text, language=detected or hint, provider="deepgram", detected_language=detected)  # type: ignore[arg-type]
                 return TranscriptionResult(transcript="", language=hint, provider="no_speech")

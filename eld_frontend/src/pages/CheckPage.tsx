@@ -999,7 +999,7 @@ export function CheckPage({
               </h3>
               <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--mut)' }}>
                 {isListening
-                  ? 'Speak naturally. Tap the microphone when you are done.'
+                  ? 'Speak naturally. Recording stops after a pause, or tap the microphone to finish.'
                   : 'Talk through a suspicious call or message, or ask Kavach for help.'}
               </p>
             </div>

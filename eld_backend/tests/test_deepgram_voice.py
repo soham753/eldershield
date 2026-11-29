@@ -35,7 +35,23 @@ def test_deepgram_auto_detects_language_without_using_hint_as_detection(monkeypa
     result = asyncio.run(transcription.transcribe_audio_turn(b'audio', 'sample.webm', 'gu', auto_detect=True))
     assert result.language == 'en' and result.detected_language == 'en'
     assert requests[0].url.params['language'] == 'multi'
-    assert 'language_hint' not in requests[0].url.params
+    assert requests[0].url.params['language_hint'] == 'gu'
+
+
+def test_auto_gujarati_retries_when_multilingual_returns_urdu(monkeypatch):
+    settings = SimpleNamespace(is_deepgram_configured=True, deepgram_api_key='test', deepgram_timeout_seconds=2, deepgram_stt_model='nova-3', is_groq_configured=False)
+    monkeypatch.setattr(transcription, 'get_settings', lambda: settings)
+    requests = []
+    async def handler(request):
+        requests.append(request)
+        alternative = {'transcript': 'ہیلو', 'languages': ['ur']} if len(requests) == 1 else {'transcript': 'નમસ્તે'}
+        return httpx.Response(200, json={'results': {'channels': [{'alternatives': [alternative]}]}})
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(transcription.httpx, 'AsyncClient', lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs))
+    result = asyncio.run(transcription.transcribe_audio_turn(b'audio', 'sample.webm', 'gu', auto_detect=True))
+    assert result.transcript == 'નમસ્તે' and result.language == 'gu'
+    assert result.detected_language is None
+    assert [request.url.params['language'] for request in requests] == ['multi', 'gu']
 
 
 def test_transcription_falls_back_when_deepgram_fails(monkeypatch):

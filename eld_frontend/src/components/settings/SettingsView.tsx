@@ -172,7 +172,7 @@ export function SettingsView({
 
           {/* Speech Speed Toggle */}
           <label className="toggle">
-            <span className="font-medium">Detect spoken language automatically <span className="block text-xs text-mut">Uses Deepgram when available. Tap the microphone again when finished.</span></span>
+            <span className="font-medium">Detect spoken language automatically <span className="block text-xs text-mut">Uses Deepgram when available. Recording stops after a pause; you can also tap the microphone to stop.</span></span>
             <input type="checkbox" checked={autoDetectLanguage} onChange={(event) => onAutoDetectLanguageChange(event.target.checked)} />
           </label>
 

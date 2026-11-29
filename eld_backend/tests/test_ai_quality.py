@@ -10,6 +10,18 @@ from app.llm_section.nodes.router_node import _heuristic_route
 from app.repositories.appointments import AppointmentsRepository
 from app.repositories.medicines import MedicinesRepository
 from app.llm_section.nodes.specialist_nodes import _stream_with_fallback
+from app.llm_section.prompts.agent_prompts import get_companion_prompt, get_health_routine_prompt, get_scam_audit_prompt
+from app.services.llm import SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT
+
+
+def test_spoken_guidance_keeps_critical_details_and_safety_in_specialist_and_json_prompts():
+    prompts = [get_companion_prompt('gu', ''), get_health_routine_prompt('gu', ''), get_scam_audit_prompt('gu', '', ''), SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT]
+    for prompt in prompts:
+        assert 'text-to-speech' in prompt
+        assert 'medicine doses' in prompt and '1930' in prompt
+        assert 'Never claim' in prompt
+    assert 'preserve the required JSON structure' in SYSTEM_PROMPT
+    assert 'preserve the required JSON structure' in CHAT_SYSTEM_PROMPT
 
 
 def test_high_risk_rule_cannot_be_explained_as_safe():

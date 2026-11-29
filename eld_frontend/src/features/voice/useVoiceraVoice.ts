@@ -3,6 +3,7 @@ import type { LanguageCode } from '../../types/api';
 import { useMicAudioLevel } from './useMicAudioLevel';
 import { useSpeechSynthesis } from './useSpeechSynthesis';
 import { subscribeHealth, transcribeRecordingResult } from '../../services/api';
+import { createSilenceDetector } from './silenceDetector';
 
 const LANG_BCP47: Record<LanguageCode, string> = {
   gu: 'gu-IN',
@@ -38,7 +39,7 @@ export type VoiceErrorCode =
  * Unified Voicera voice-to-text & text-to-speech hook:
  * - Web Speech API with live transcript updates, with cloud STT as a fallback
  * - Real-time Web Audio API audioLevel metering (0.0 to 1.0)
- * - 3.0-second silence auto-send calibrated for senior cadence + 25-second inactivity guard
+ * - Silence auto-stop and a maximum recording duration
  * - Safe SpeechSynthesis with utterance retention & Chrome GC prevention
  * - Resilient auto-listen loop with voice error mapping
  */
@@ -75,6 +76,7 @@ export function useVoiceraVoice({
   const transcriptionRequestRef = useRef<AbortController | null>(null);
   const previousLanguageRef = useRef(language);
   const finishRef = useRef<(submit: boolean) => void>(() => {});
+  const autoStopRef = useRef(createSilenceDetector(() => finishRef.current(true), Math.max(3500, silenceTimeoutMs)));
 
   useEffect(() => subscribeHealth((health) => {
     setCloudTranscriptionConfigured(Boolean(health?.providers.deepgram_configured || health?.providers.groq_configured));
@@ -83,6 +85,11 @@ export function useVoiceraVoice({
 
   // Real-time microphone audio level (RMS)
   const audioLevel = useMicAudioLevel(isListening);
+
+  useEffect(() => {
+    if (isListening && autoDetectTurnRef.current) autoStopRef.current.update(audioLevel);
+    else autoStopRef.current.reset();
+  }, [audioLevel, isListening]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
@@ -151,6 +158,7 @@ export function useVoiceraVoice({
     setLiveTranscript('');
     transcriptRef.current = '';
     clearSilenceTimers();
+    autoStopRef.current.reset();
     isManualRecognitionStopRef.current = false;
     const session = ++sessionRef.current;
     submittingRef.current = false;
@@ -328,6 +336,7 @@ export function useVoiceraVoice({
 
   const stopListening = useCallback(
     (submitIfText = true) => {
+      autoStopRef.current.reset();
       if (submittingRef.current) {
         if (!submitIfText) {
           sessionRef.current += 1;
@@ -403,7 +412,7 @@ export function useVoiceraVoice({
           const controller = new AbortController();
           transcriptionRequestRef.current = controller;
           try {
-            const result = await transcribeRecordingResult(recording, language, 15000, controller.signal, autoDetectTurnRef.current);
+            const result = await transcribeRecordingResult(recording, language, autoDetectTurnRef.current ? 25000 : 15000, controller.signal, autoDetectTurnRef.current);
             text = (result.transcript || '').trim();
             if (result.detected_language && ['en', 'gu', 'hi', 'mr', 'ta', 'bn'].includes(result.detected_language)) detectedLanguage = result.detected_language;
           }
@@ -422,6 +431,7 @@ export function useVoiceraVoice({
   useEffect(() => () => {
     sessionRef.current += 1;
     transcriptionRequestRef.current?.abort();
+    autoStopRef.current.reset();
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
   }, []);
