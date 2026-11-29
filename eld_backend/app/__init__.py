@@ -1,0 +1,1 @@
+"""ElderShield FastAPI backend package."""

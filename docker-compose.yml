@@ -1,0 +1,26 @@
+services:
+  backend:
+    build:
+      context: ./eld_backend
+      dockerfile: Dockerfile
+    container_name: eldershield-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DEEPGRAM_API_KEY=${DEEPGRAM_API_KEY:-}
+      - MONGODB_URI=${MONGODB_URI:-}
+      - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173
+
+  frontend:
+    build:
+      context: ./eld_frontend
+      dockerfile: Dockerfile
+    container_name: eldershield-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend

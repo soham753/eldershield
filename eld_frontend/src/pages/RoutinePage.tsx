@@ -1,0 +1,535 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Heart,
+  HeartPulse,
+  Moon,
+  Phone,
+  PhoneCall,
+  Plus,
+  Smile,
+  Sparkles,
+  Sun,
+  Sunset,
+  X,
+} from 'lucide-react';
+import {
+  formatTemplate,
+  STRINGS,
+} from '../i18n';
+import {
+  createAppointment,
+  fetchAppointments,
+  fetchCheckInStatus,
+  fetchDailyRoutine,
+  logMedicineIntake,
+  logWellnessCheckIn,
+} from '../services/api';
+import type {
+  DailyRoutineResponse,
+  DoctorAppointment,
+  LanguageCode,
+  MedicineSlot,
+  WellnessCheckInStatus,
+} from '../types/api';
+
+export interface RoutinePageProps {
+  language: LanguageCode;
+  elderName?: string;
+}
+
+export function RoutinePage({ language, elderName }: RoutinePageProps) {
+  const t = STRINGS[language];
+
+  const [routine, setRoutine] = useState<DailyRoutineResponse | null>(null);
+  const [appointments, setAppointments] = useState<DoctorAppointment[]>([]);
+  const [checkInStatus, setCheckInStatus] = useState<WellnessCheckInStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+
+  // Modal for new appointment
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [docName, setDocName] = useState('');
+  const [docSpecialty, setDocSpecialty] = useState('');
+  const [docClinic, setDocClinic] = useState('');
+  const [docDate, setDocDate] = useState('');
+  const [docPhone, setDocPhone] = useState('');
+  const [isSavingAppt, setIsSavingAppt] = useState(false);
+
+  // Wellness checkin quick action
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [alertFamilyOnMissed, setAlertFamilyOnMissed] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function loadData() {
+      try {
+        const [r, a, c] = await Promise.all([
+          fetchDailyRoutine(),
+          fetchAppointments(),
+          fetchCheckInStatus(),
+        ]);
+        if (isMounted) {
+          setRoutine(r);
+          setAppointments(a);
+          setCheckInStatus(c);
+        }
+      } catch {
+        if (isMounted) setLoadError(true);
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    }
+    loadData();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleToggleSlot = async (slot: MedicineSlot, medicineName: string, isTaken: boolean) => {
+    if (isTaken) return; // already taken
+    try {
+      await logMedicineIntake({ medicine_name: medicineName, slot, notes: 'Logged via ElderShield tap' });
+      setRoutine(await fetchDailyRoutine());
+    } catch {
+      window.alert('Could not save medicine intake. Please try again.');
+    }
+  };
+
+  const handleQuickCheckIn = async (mood: string = 'happy') => {
+    setCheckingIn(true);
+    try {
+      await logWellnessCheckIn({
+        mood,
+        reported_physical: 'feeling well',
+        alert_family_if_missed: alertFamilyOnMissed,
+      });
+      setCheckInStatus({
+        checked_in_today: true,
+        last_checkin_time: new Date().toISOString(),
+        streak_days: (await fetchCheckInStatus()).streak_days,
+        status_message: 'Checked in today. No family notification was sent.',
+      });
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+
+  const handleSaveAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docName.trim() || !docDate || isSavingAppt) return;
+    setIsSavingAppt(true);
+    try {
+      const appt = await createAppointment({
+        doctor_name: docName.trim(),
+        specialty: docSpecialty.trim() || undefined,
+        clinic_or_hospital: docClinic.trim() || undefined,
+        appointment_time: new Date(docDate).toISOString(),
+        phone: docPhone.trim() || undefined,
+      });
+      setAppointments([appt, ...appointments]);
+      setShowAddModal(false);
+      setDocName('');
+      setDocSpecialty('');
+      setDocClinic('');
+      setDocDate('');
+      setDocPhone('');
+    } finally {
+      setIsSavingAppt(false);
+    }
+  };
+
+  const getSlotIcon = (slot: MedicineSlot) => {
+    switch (slot) {
+      case 'morning':
+        return <Sun className="h-6 w-6 text-amber" />;
+      case 'afternoon':
+        return <Sparkles className="h-6 w-6 text-blue" />;
+      case 'evening':
+        return <Sunset className="h-6 w-6 text-warn" />;
+      case 'night':
+        return <Moon className="h-6 w-6 text-[#6F8BFF]" />;
+    }
+  };
+
+  return (
+    <>
+      {/* Top Header */}
+      <div className="top">
+        <div>
+          <h1>{t.routineTitle}</h1>
+          <p>{t.routineSubtitle}</p>
+        </div>
+        <a className="sos" href="tel:1930" aria-label={t.emergency1930}>
+          <Phone className="h-5 w-5" />
+          <span>{t.emergency1930}</span>
+        </a>
+      </div>
+
+      <div className="grid g2" style={{ alignItems: 'start' }}>
+        {/* Left Column: Medication Schedule */}
+        <div className="grid">
+          {/* Daily Adherence Bar */}
+          <div className="card">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <HeartPulse className="h-5 w-5 text-blue" />
+                <h2 style={{ margin: 0, fontSize: '1.25rem' }}>{t.routineAdherence}</h2>
+              </div>
+              <span className="text-xl font-extrabold text-blue">
+                {routine?.adherence_percentage || 0}%
+              </span>
+            </div>
+
+            <div className="w-full bg-mist rounded-full h-3 overflow-hidden">
+              <div
+                className="bg-blue h-3 rounded-full transition-all duration-500"
+                style={{ width: `${routine?.adherence_percentage || 0}%` }}
+              />
+            </div>
+
+            <div className="mt-2 text-xs text-mut flex justify-between">
+              <span>{routine?.completed_slots ?? 0} of {routine?.total_slots ?? 0} taken</span>
+              <span>{routine?.date || new Date().toISOString().slice(0, 10)}</span>
+            </div>
+          </div>
+
+          {/* 4 Daily Slots */}
+          <div className="card">
+            <h2>{t.routineTitle}</h2>
+            {loading && <p role="status">Loading your routine…</p>}
+            {loadError && <p role="alert">Could not load your routine. Check your connection and refresh the page.</p>}
+            {!loading && !loadError && routine?.slots.every((slot) => slot.medicines.length === 0) && (
+              <p className="routine-empty">No medicines are scheduled yet. Medicine schedule setup is not available in this prototype.</p>
+            )}
+
+            <div className="flex flex-col gap-3">
+              {routine?.slots.map((item) => {
+                const isTaken = item.is_taken;
+                return (
+                  <div
+                    key={item.slot}
+                    className={`p-4 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isTaken
+                        ? 'border-ok/30 bg-okS/40'
+                        : 'border-line bg-white hover:bg-[#FAFBFD]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="p-2.5 rounded-xl bg-white border border-line shadow-sm shrink-0">
+                        {getSlotIcon(item.slot)}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <b className="text-base text-ink">{item.label}</b>
+                          {isTaken && (
+                            <span className="tag t-low flex items-center gap-1 text-xs">
+                              <Check className="h-3 w-3 stroke-[3]" />
+                              {t.alreadyTaken}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-sm text-mut mt-0.5">
+                          {item.medicines.join(', ') || 'No medicine scheduled'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isTaken || item.medicines.length === 0}
+                      onClick={() =>
+                        handleToggleSlot(item.slot, item.medicines[0] || 'Daily Medicine', isTaken)
+                      }
+                      className={`btn ${
+                        isTaken
+                          ? 'b-line opacity-70 cursor-default'
+                        : item.medicines.length === 0 ? 'b-line opacity-70' : 'b-blue shadow-sm'
+                      }`}
+                      style={{
+                        margin: 0,
+                        padding: '0.65rem 1.1rem',
+                        fontSize: '0.9rem',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {isTaken ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4 text-ok" />
+                          <span>{t.alreadyTaken}</span>
+                        </>
+                      ) : item.medicines.length === 0 ? (
+                        <span>No medicine scheduled</span>
+                      ) : (
+                        <>
+                          <Check className="h-4 w-4" />
+                          <span>{t.markTakenBtn}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Wellness Check-In & Doctor Appointments */}
+        <div className="grid">
+          {/* Daily Wellness Check-in Card */}
+          <div className="card" style={{ background: 'linear-gradient(160deg, #fff, #F0F5FF)', borderColor: '#D3E0FF' }}>
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-2">
+                <Smile className="h-5 w-5 text-blue" />
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{t.wellnessCheckInTitle}</h2>
+              </div>
+              <span className="tag t-low text-xs font-bold">
+                {formatTemplate(t.wellnessStreak, { n: String(checkInStatus?.streak_days ?? 0) })}
+              </span>
+            </div>
+
+            <p className="text-sm text-mut mb-4">
+              {checkInStatus?.checked_in_today
+                ? 'Checked in today. No family notification was sent.'
+                : 'Record your daily wellness check-in locally.'}
+            </p>
+
+            {checkInStatus?.checked_in_today ? (
+              <div className="p-3 bg-white border border-ok/30 rounded-xl flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-ok text-white shrink-0">
+                  <Check className="h-5 w-5 stroke-[3]" />
+                </div>
+                <div>
+                  <b className="text-sm text-ink">Checked in today</b>
+                  <div className="text-xs text-mut">
+                    {checkInStatus.last_checkin_time
+                      ? new Date(checkInStatus.last_checkin_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                      : 'Today'}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={checkingIn}
+                onClick={() => handleQuickCheckIn('happy')}
+                className="btn b-blue flex items-center justify-center gap-2"
+                style={{ margin: 0 }}
+              >
+                <Smile className="h-5 w-5" />
+                <span>{checkingIn ? '...' : t.wellnessCheckInNow}</span>
+              </button>
+            )}
+
+            {/* Missed Check-in Alert Consent */}
+            <div className="mt-4 pt-3 border-t border-line flex items-center justify-between text-xs text-mut">
+              <span>Missed check-in notifications are not available.</span>
+              <input
+                type="checkbox"
+                disabled
+                checked={alertFamilyOnMissed}
+                onChange={(e) => setAlertFamilyOnMissed(e.target.checked)}
+                className="h-4 w-4 text-blue rounded border-line cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {/* Upcoming Doctor Visits */}
+          <div className="card">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-ink" />
+                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{t.nextClinicVisit}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="tag t-low cursor-pointer flex items-center gap-1"
+              >
+                <Plus className="h-3 w-3 stroke-[3]" />
+                <span>{t.addAppointmentBtn}</span>
+              </button>
+            </div>
+
+            {appointments.length > 0 ? (
+              <div className="flex flex-col gap-3">
+                {appointments.map((appt) => {
+                  const dateStr = new Date(appt.appointment_time).toLocaleDateString([], {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  });
+                  const timeStr = new Date(appt.appointment_time).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+
+                  return (
+                    <div
+                      key={appt.id}
+                      className="p-3.5 rounded-xl border border-line bg-[#FAFBFD] flex flex-col gap-2"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <b className="text-base text-ink">{appt.doctor_name}</b>
+                          {appt.specialty && (
+                            <div className="text-xs text-mut font-semibold">{appt.specialty}</div>
+                          )}
+                          {appt.clinic_or_hospital && (
+                            <div className="text-xs text-mut mt-0.5">{appt.clinic_or_hospital}</div>
+                          )}
+                        </div>
+                        <div className="text-right">
+                          <span className="tag t-medium text-xs font-bold">{dateStr}</span>
+                          <div className="text-xs text-mut mt-0.5">{timeStr}</div>
+                        </div>
+                      </div>
+
+                      {appt.notes && (
+                        <p className="text-xs text-mut bg-white p-2 rounded-lg border border-line/60">
+                          {appt.notes}
+                        </p>
+                      )}
+
+                      {appt.phone && (
+                        <div className="pt-2 border-t border-line flex items-center justify-between">
+                          <a
+                            href={`tel:${appt.phone}`}
+                            className="btn b-line flex items-center justify-center gap-1.5"
+                            style={{ margin: 0, padding: '0.45rem 0.9rem', fontSize: '0.85rem' }}
+                          >
+                            <PhoneCall className="h-3.5 w-3.5 text-blue" />
+                            <span>{t.callClinicBtn}</span>
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--mut)' }}>
+                <p style={{ margin: 0 }}>No upcoming clinic appointments scheduled.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Add Appointment Modal */}
+      {showAddModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4"
+        >
+          <div className="card w-full max-w-md shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              className="absolute right-4 top-4 text-mut hover:text-ink"
+              aria-label="Close"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h2 style={{ fontSize: '1.35rem', marginBottom: '0.4rem' }}>
+              {t.addAppointmentBtn}
+            </h2>
+            <p className="text-xs text-mut mb-4">
+              Schedule an upcoming doctor visit or clinic check-up.
+            </p>
+
+            <form onSubmit={handleSaveAppointment} className="flex flex-col gap-3">
+              <div>
+                <label className="block text-xs font-bold text-ink mb-1">
+                  {t.doctorNameLabel}
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Doctor's name"
+                  value={docName}
+                  onChange={(e) => setDocName(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink mb-1">
+                  {t.specialtyLabel}
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Cardiologist (Heart)"
+                  value={docSpecialty}
+                  onChange={(e) => setDocSpecialty(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink mb-1">
+                  {t.clinicLabel}
+                </label>
+                <input
+                  type="text"
+                  placeholder="Clinic or hospital name"
+                  value={docClinic}
+                  onChange={(e) => setDocClinic(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink mb-1">
+                  {t.appointmentTimeLabel}
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={docDate}
+                  onChange={(e) => setDocDate(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-ink mb-1">
+                  Phone (for one-touch calling)
+                </label>
+                <input
+                  type="tel"
+                  placeholder="+91 00000 00000"
+                  value={docPhone}
+                  onChange={(e) => setDocPhone(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="btn b-line flex-1"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingAppt}
+                  className="btn b-blue flex-1"
+                >
+                  {isSavingAppt ? '...' : t.saveAppointmentBtn}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,10 @@
+[project]
+name = "eldershield-backend"
+version = "1.0.0"
+description = "FastAPI & LangGraph backend for ElderShield - Voice-First Multilingual AI Guardian & Care Companion"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
