@@ -65,6 +65,15 @@ def test_transcription_falls_back_when_deepgram_fails(monkeypatch):
     assert result.transcript == '' and result.provider == 'error'
 
 
+def test_groq_auto_detection_maps_language_names(monkeypatch):
+    settings = SimpleNamespace(is_deepgram_configured=False, is_groq_configured=True, groq_api_key='test', groq_timeout_seconds=2, groq_stt_model='test', groq_stt_fallback_model='fallback')
+    monkeypatch.setattr(transcription, 'get_settings', lambda: settings)
+    async def create(**kwargs): return SimpleNamespace(text='test transcript', language='marathi')
+    monkeypatch.setattr(transcription, 'AsyncGroq', lambda **kwargs: SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=create))))
+    result = asyncio.run(transcription.transcribe_audio_turn(b'audio', 'sample.webm', 'gu', auto_detect=True))
+    assert result.language == 'mr' and result.detected_language == 'mr'
+
+
 def test_deepgram_silence_is_not_provider_failure(monkeypatch):
     settings = SimpleNamespace(is_deepgram_configured=True, deepgram_api_key='test', deepgram_timeout_seconds=2, deepgram_stt_model='nova-3', is_groq_configured=False)
     monkeypatch.setattr(transcription, 'get_settings', lambda: settings)

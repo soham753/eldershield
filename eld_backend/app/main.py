@@ -1,51 +1,41 @@
-"""FastAPI application entrypoint with graceful MongoDB lifespan and demo fallback."""
+"""FastAPI application entrypoint with MongoDB-backed storage."""
 
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 
 from app.api import analysis, chat, checkin, contacts, health, history, notes, routine, voice
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.repositories.indexes import ensure_indexes
+from app.repositories.storage_errors import StorageUnavailable
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    app.state.db = None
     app.state.db_connected = False
-    client: AsyncIOMotorClient | None = None
-
-    if settings.mongodb_uri and settings.mongodb_uri.strip():
-        try:
-            client = AsyncIOMotorClient(
-                settings.mongodb_uri.strip(),
-                serverSelectionTimeoutMS=4000,
-            )
-            await client.admin.command("ping")
-            db = client[settings.mongodb_db_name]
-            app.state.db = db
-            app.state.db_connected = True
-            await ensure_indexes(db)
-            logger.info("Connected to MongoDB Atlas database '%s'.", settings.mongodb_db_name)
-        except Exception as exc:
-            logger.warning(
-                "MongoDB Atlas unavailable (%s); continuing in resilient in-memory demo mode.",
-                type(exc).__name__,
-            )
-    else:
-        logger.info("MONGODB_URI not set; running in resilient in-memory demo mode.")
+    uri = settings.effective_mongodb_uri
+    client = AsyncIOMotorClient(uri, serverSelectionTimeoutMS=4000)
+    db = client[settings.mongodb_db_name]
+    app.state.db = db
+    try:
+        await client.admin.command("ping")
+        app.state.db_connected = True
+        await ensure_indexes(db)
+        logger.info("Connected to MongoDB database '%s'.", settings.mongodb_db_name)
+    except Exception as exc:
+        logger.warning("MongoDB unavailable (%s); storage requests will fail until it reconnects.", type(exc).__name__)
 
     logger.info(
         "ElderShield API started (demo_mode=%s).",
-        not settings.is_groq_configured,
+        not settings.is_ai_configured,
     )
     yield
 
-    if client is not None:
-        client.close()
+    client.close()
 
 
 settings = get_settings()
@@ -55,6 +45,11 @@ app = FastAPI(
     description="Voice-first multilingual AI guardian & elder care companion for senior citizens in India.",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(StorageUnavailable)
+async def storage_unavailable_handler(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "Storage is unavailable. Your change was not confirmed; please try again."})
 
 app.add_middleware(
     CORSMiddleware,

@@ -3,6 +3,8 @@ __pycache__
 *.pyo
 *.pyd
 .venv
+venv
+data
 .pytest_cache
 .git
 .env

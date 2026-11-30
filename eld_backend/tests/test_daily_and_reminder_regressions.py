@@ -4,10 +4,28 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.repositories.medicines import MedicinesRepository, _MEMORY_INTAKES
+from app.repositories.medicines import MedicinesRepository, _MEMORY_INTAKES, _DEFAULT_SCHEDULE
 from app.repositories.notes import NotesRepository, _MEMORY_NOTES
 from app.repositories.checkins import CheckInsRepository, _MEMORY_CHECKINS
 from app.schemas.routine import MedicineIntakeCreate
+
+
+def test_slot_is_complete_only_when_every_scheduled_medicine_was_recorded():
+    async def exercise():
+        _DEFAULT_SCHEDULE.extend([{'name': 'Synthetic A', 'slot': 'morning'}, {'name': 'Synthetic B', 'slot': 'morning'}])
+        repo = MedicinesRepository(None)
+        await repo.log_intake(MedicineIntakeCreate(elder_id='multi-medicine-test', medicine_name='Synthetic A', slot='morning'))
+        morning = (await repo.get_daily_routine('multi-medicine-test')).slots[0]
+        assert not morning.is_taken
+        assert morning.taken_medicines == ['Synthetic A']
+        await repo.log_intake(MedicineIntakeCreate(elder_id='multi-medicine-test', medicine_name='Synthetic B', slot='morning'))
+        morning = (await repo.get_daily_routine('multi-medicine-test')).slots[0]
+        assert morning.is_taken and morning.taken_medicines == ['Synthetic A', 'Synthetic B']
+    try:
+        asyncio.run(exercise())
+    finally:
+        _DEFAULT_SCHEDULE[:] = [doc for doc in _DEFAULT_SCHEDULE if not doc['name'].startswith('Synthetic ')]
+        _MEMORY_INTAKES[:] = [doc for doc in _MEMORY_INTAKES if doc.get('elder_id') != 'multi-medicine-test']
 
 
 def test_daily_routine_queries_the_requested_day_not_first_100_records():

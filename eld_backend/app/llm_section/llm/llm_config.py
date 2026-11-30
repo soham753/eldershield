@@ -13,8 +13,6 @@ class DualLLMProvider:
         if not settings.is_groq_configured:
             return None
         model_id = model_override or settings.groq_chat_model or "openai/gpt-oss-120b"
-        if model_id == "llama-3.3-70b-versatile":
-            model_id = "openai/gpt-oss-120b"
         return ChatGroq(
             api_key=settings.groq_api_key.strip(),
             model=model_id,
@@ -28,13 +26,15 @@ class DualLLMProvider:
         settings = get_settings()
         if not settings.is_gemini_configured:
             return None
-        model_id = model_override or settings.gemini_model or "gemini-3.8-flash"
+        model_id = model_override or settings.gemini_model or "gemini-3-flash-preview"
         return ChatGoogleGenerativeAI(
             google_api_key=settings.gemini_api_key.strip(),
             model=model_id,
             temperature=0.2,
             streaming=True,
             timeout=settings.gemini_timeout_seconds,
+            max_retries=1,
+            transport="rest",
         )
 
     def get_primary_and_fallbacks(self) -> list[tuple[str, object]]:
@@ -65,10 +65,20 @@ class DualLLMProvider:
         if groq_20b is not None:
             models.append(("groq:gpt-oss-20b", groq_20b))
 
-        # 4. Gemini Model Backup
-        gemini_model_id = settings.gemini_model or "gemini-2.5-flash"
-        gemini_primary = self.get_gemini_model(gemini_model_id)
-        if gemini_primary is not None:
-            models.append(("gemini", gemini_primary))
+        # 4. Gemini Model Backups (configured model first, then verified active Flash fallbacks)
+        gemini_candidates: list[str] = []
+        for mid in [
+            settings.gemini_model,
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+        ]:
+            if mid and mid != "gemini-2.5-flash" and mid not in gemini_candidates:
+                gemini_candidates.append(mid)
+        for idx, gemini_model_id in enumerate(gemini_candidates):
+            gemini_llm = self.get_gemini_model(gemini_model_id)
+            if gemini_llm is not None:
+                label = "gemini" if idx == 0 else f"gemini:{gemini_model_id}"
+                models.append((label, gemini_llm))
 
         return models

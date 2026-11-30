@@ -3,6 +3,7 @@
 import re
 import asyncio
 from langchain_core.messages import SystemMessage
+from app.core.logging import logger
 from app.llm_section.llm.llm_config import DualLLMProvider
 from app.llm_section.prompts.agent_prompts import get_router_prompt
 from app.services.rules import extract_deterministic_rules
@@ -76,13 +77,14 @@ class RouterNode:
         )
         prompt = get_router_prompt(user_msg, history_text)
 
-        for _, model in self.provider.get_primary_and_fallbacks()[:2]:
+        for provider_name, model in self.provider.get_primary_and_fallbacks()[:2]:
             try:
                 res = await asyncio.wait_for(model.ainvoke([SystemMessage(content=prompt)]), timeout=3.0)  # type: ignore[attr-defined]
                 candidate = str(res.content).strip().lower().strip("`")
                 if candidate in VALID_NODES:
                     return {"active_node": candidate}
-            except Exception:
+            except Exception as exc:
+                logger.warning("Router provider %s failed (%s)", provider_name, type(exc).__name__)
                 continue
 
         return {"active_node": "companion_node"}

@@ -94,16 +94,17 @@ async def transcribe_audio_turn(
 
             result = await client.audio.transcriptions.create(**kwargs)
             text = (getattr(result, "text", None) or "").strip()
-            detected_raw = (getattr(result, "language", None) or hint).lower()
-            detected: LanguageCode = (
-                detected_raw[:2] if detected_raw[:2] in ("gu", "hi", "en", "mr", "ta", "bn") else hint  # type: ignore[assignment]
-            )
+            detected_raw = str(getattr(result, "language", None) or "").lower().strip().split('-')[0]
+            names = {"gujarati": "gu", "hindi": "hi", "english": "en", "marathi": "mr", "tamil": "ta", "bengali": "bn"}
+            code = names.get(detected_raw, detected_raw)
+            detected = code if code in ("gu", "hi", "en", "mr", "ta", "bn") else None
             if not text:
                 continue
             return TranscriptionResult(
                 transcript=text,
-                language=detected,
+                language=detected or hint,  # type: ignore[arg-type]
                 provider=f"groq:{model_name}",
+                detected_language=detected if auto_detect else None,  # type: ignore[arg-type]
             )
         except Exception as exc:
             last_error = exc

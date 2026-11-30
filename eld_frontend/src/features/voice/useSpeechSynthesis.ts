@@ -25,9 +25,14 @@ export function useSpeechSynthesis() {
   const requestRef = useRef(0);
   const cloudConfiguredRef = useRef(false);
 
-  useEffect(() => subscribeHealth((health) => {
-    cloudConfiguredRef.current = Boolean(health?.providers.deepgram_configured);
-  }), []);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.getVoices();
+    }
+    return subscribeHealth((health) => {
+      cloudConfiguredRef.current = Boolean(health?.providers.deepgram_configured);
+    });
+  }, []);
 
   const releaseAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -187,11 +192,20 @@ export function useSpeechSynthesis() {
           });
           if (current()) await playSegment(index + 1);
           return;
-        } catch {
+        } catch (err) {
           if (!current()) return;
           if (started) {
             // The listener may have heard part of this segment; never replay it automatically.
             setSpeechStatus('unavailable');
+            notifyReady();
+            return;
+          }
+          if (err instanceof Error && err.message === 'Audio playback is blocked') {
+            retryRef.current = () => {
+              if (!current()) return;
+              void playSegment(index);
+            };
+            setSpeechStatus('blocked');
             notifyReady();
             return;
           }

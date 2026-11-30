@@ -3,8 +3,10 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.repositories.storage_errors import StorageUnavailable
 from app.schemas.analysis import LanguageCode, RiskLevel, ThreatIndicator
 from app.schemas.chat import ChatMessageOut, ChatSessionOut
+from app.core.timezones import as_utc
 
 _MEMORY_SESSIONS: list[dict] = []
 _MEMORY_MESSAGES: list[dict] = []
@@ -59,8 +61,8 @@ class ChatsRepository:
             try:
                 await self.db.chat_sessions.insert_one(doc)
                 return _to_session_out(doc)
-            except Exception:
-                pass
+            except Exception as exc:
+                raise StorageUnavailable() from exc
         _MEMORY_SESSIONS.insert(0, doc)
         return _to_session_out(doc)
 
@@ -70,8 +72,9 @@ class ChatsRepository:
                 doc = await self.db.chat_sessions.find_one({"_id": chat_id})
                 if doc:
                     return _to_session_out(doc)
-            except Exception:
-                pass
+                return None
+            except Exception as exc:
+                raise StorageUnavailable() from exc
         for d in _MEMORY_SESSIONS:
             if str(d["_id"]) == chat_id:
                 return _to_session_out(d)
@@ -81,9 +84,11 @@ class ChatsRepository:
         if self.db is not None:
             try:
                 docs = await self.db.chat_sessions.find().sort("updated_at", -1).limit(limit).to_list(length=limit)
-                return [_to_session_out(d) for d in docs]
-            except Exception:
-                pass
+                merged = {str(doc["_id"]): doc for doc in docs}
+                ordered = sorted(merged.values(), key=lambda doc: as_utc(doc["updated_at"]), reverse=True)
+                return [_to_session_out(d) for d in ordered[:limit]]
+            except Exception as exc:
+                raise StorageUnavailable() from exc
         sorted_mem = sorted(_MEMORY_SESSIONS, key=lambda d: d["updated_at"], reverse=True)
         return [_to_session_out(d) for d in sorted_mem[:limit]]
 
@@ -105,8 +110,9 @@ class ChatsRepository:
                 doc = await self.db.chat_sessions.find_one({"_id": chat_id})
                 if doc:
                     return _to_session_out(doc)
-            except Exception:
-                pass
+                return None
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
         for d in _MEMORY_SESSIONS:
             if str(d["_id"]) == chat_id:
@@ -121,8 +127,9 @@ class ChatsRepository:
                 res = await self.db.chat_sessions.delete_one({"_id": chat_id})
                 await self.db.chat_messages.delete_many({"chat_id": chat_id})
                 deleted = res.deleted_count > 0
-            except Exception:
-                pass
+                return deleted
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
         global _MEMORY_SESSIONS, _MEMORY_MESSAGES
         before = len(_MEMORY_SESSIONS)
@@ -159,8 +166,8 @@ class ChatsRepository:
                 await self.db.chat_messages.insert_one(doc)
                 await self.update_session_meta(chat_id=chat_id, last_risk_level=risk_level)
                 return _to_message_out(doc)
-            except Exception:
-                pass
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
         _MEMORY_MESSAGES.append(doc)
         await self.update_session_meta(chat_id=chat_id, last_risk_level=risk_level)
@@ -175,9 +182,11 @@ class ChatsRepository:
                     .limit(limit)
                     .to_list(length=limit)
                 )
-                return [_to_message_out(d) for d in reversed(docs)]
-            except Exception:
-                pass
+                merged = {str(doc["_id"]): doc for doc in docs}
+                ordered = sorted(merged.values(), key=lambda doc: as_utc(doc["created_at"]))
+                return [_to_message_out(d) for d in ordered[-limit:]]
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
         filtered = [m for m in _MEMORY_MESSAGES if str(m["chat_id"]) == chat_id]
         filtered.sort(key=lambda m: m["created_at"])

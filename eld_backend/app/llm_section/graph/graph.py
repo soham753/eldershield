@@ -40,6 +40,8 @@ async def _run_tools_node(state: AgentState) -> dict:
             output = f"Unknown tool: {name}"
         else:
             try:
+                if name in {"save_elder_note", "schedule_task", "list_elder_notes", "log_medicine_taken", "get_medicine_schedule", "schedule_doctor_appointment", "log_wellness_checkin"} and state.get("db") is None:
+                    raise RuntimeError("MongoDB storage is unavailable; no data was saved.")
                 if name in ("save_elder_note", "schedule_task"):
                     raw_time = args.get("due_at" if name == "schedule_task" else "reminder_at")
                     reminder = datetime.fromisoformat(raw_time.replace("Z", "+00:00")) if raw_time else None
@@ -55,7 +57,8 @@ async def _run_tools_node(state: AgentState) -> dict:
                         category=args.get("category", "reminder"), source="voice_assistant",
                         reminder_at=reminder, is_task=name == "schedule_task",
                     )
-                    res = {"status": "success", "note_id": note.note_id, "reminder_at": reminder.isoformat() if reminder else None, "message": "Saved. Reminders are shown in the app while it is open; no background notification is guaranteed."}
+                    message = "Saved temporarily; this note will be lost when the backend restarts." if note.is_temporary else "Saved."
+                    res = {"status": "success", "note_id": note.note_id, "reminder_at": reminder.isoformat() if reminder else None, "message": message + " Reminders are shown in the app while it is open; no background notification is guaranteed."}
                 elif name == "list_elder_notes":
                     notes = await NotesRepository(state.get("db")).list_notes()
                     res = {"status": "success", "notes": [n.model_dump(mode="json") for n in notes]}

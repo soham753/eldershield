@@ -33,6 +33,8 @@ export interface FamilyPageProps {
   language: LanguageCode;
   elderName: string;
   contacts: TrustedContact[];
+  storageAvailable?: boolean;
+  voiceAutoRead?: boolean;
   onAddContact: (contact: {
     display_name: string;
     relationship: string;
@@ -44,6 +46,8 @@ export function FamilyDesktop({
   language,
   elderName,
   contacts,
+  storageAvailable = true,
+  voiceAutoRead = true,
   onAddContact,
 }: FamilyPageProps) {
   const t = STRINGS[language];
@@ -56,8 +60,21 @@ export function FamilyDesktop({
   // Alert settings local toggles
   const [tellDangerous, setTellDangerous] = useState(true);
   const [tellSuspicious, setTellSuspicious] = useState(false);
-  const [speakAuto, setSpeakAuto] = useState(true);
+  const [speakAuto, setSpeakAuto] = useState(voiceAutoRead);
   const [tellMissedCheckIn, setTellMissedCheckIn] = useState(true);
+
+  useEffect(() => {
+    setSpeakAuto(voiceAutoRead);
+  }, [voiceAutoRead]);
+
+  useEffect(() => {
+    if (!showAddModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAddModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddModal]);
 
   // Wellness & Routine Telemetry
   const [dailyRoutine, setDailyRoutine] = useState<DailyRoutineResponse | null>(null);
@@ -67,15 +84,15 @@ export function FamilyDesktop({
   useEffect(() => {
     fetchDailyRoutine().then(setDailyRoutine).catch(() => {});
     fetchCheckInStatus().then(setCheckInStatus).catch(() => {});
-    fetchAppointments().then((items) => {
-      if (items.length > 0) setNextAppt(items[0]);
+    fetchAppointments('default_elder', true).then((items) => {
+      setNextAppt(items.length > 0 ? items[0] : null);
     }).catch(() => {});
-  }, []);
+  }, [storageAvailable]);
 
   const primaryContact = contacts[0] || null;
   const primaryName = primaryContact
     ? primaryContact.display_name.split(' ')[0]
-    : 'Family';
+    : t.relationships.Friend;
 
   const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,6 +107,8 @@ export function FamilyDesktop({
       setShowAddModal(false);
       setName('');
       setPhone('');
+    } catch {
+      // Keep the modal open and preserve user inputs when save fails.
     } finally {
       setIsSaving(false);
     }
@@ -101,7 +120,7 @@ export function FamilyDesktop({
       <div className="top">
         <div>
           <h1>{t.familyTitle}</h1>
-          <p>Trusted contacts and alert previews. No messages are sent automatically.</p>
+          <p>{t.familySubtitlePreview}</p>
         </div>
         <a className="sos" href="tel:1930" aria-label={t.emergency1930}>
           <Phone className="h-5 w-5" />
@@ -150,7 +169,7 @@ export function FamilyDesktop({
             ) : (
               <div style={{ padding: '1.2rem', textAlign: 'center', color: 'var(--mut)', marginBottom: '0.9rem' }}>
                 <p style={{ margin: 0, fontWeight: 500 }}>
-                  Add a trusted contact to create an alert preview.
+                  {t.addContactPrompt}
                 </p>
               </div>
             )}
@@ -168,7 +187,7 @@ export function FamilyDesktop({
           {/* Alert Settings Card */}
           <div className="card">
             <h2>{t.alertSettingsTitle}</h2>
-            <p>Preview only. Automatic family alerts and notifications are not available.</p>
+            <p>{t.alertSettingsPreviewNote}</p>
             <fieldset disabled>
             <label className="toggle">
               <span>{t.tellFamilyDangerous}</span>
@@ -224,9 +243,11 @@ export function FamilyDesktop({
         {/* Right Column: What Family Sees */}
         <div className="card">
           <h2>
-            {formatTemplate(t.whatFamilySeesTitle, { name: primaryName })}
+            {primaryContact
+              ? formatTemplate(t.whatFamilySeesTitle, { name: primaryName })
+              : t.whatFamilySeesFallback}
           </h2>
-          <p>Example preview only. No message is sent to family.</p>
+          <p>{t.familyExamplePreviewNote}</p>
           <div className="phone">
             {/* Urgent Scam Alert Notification */}
             <div className="notif">
@@ -236,34 +257,19 @@ export function FamilyDesktop({
                   scamType: translateCategory('digital_arrest', language),
                 })}
               </p>
-              {primaryContact ? (
-                <a
-                  className="btn b-blue"
-                  style={{ width: '100%' }}
-                  href={`tel:${primaryContact.contact_value}`}
-                >
-                  <Phone className="h-4 w-4" />
-                  <span>
-                    {elderName.trim()
-                      ? formatTemplate(t.callContactBtn, { name: elderName.trim() })
-                      : t.callFatherBtn}
-                  </span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  className="btn b-blue opacity-75 cursor-default"
-                  style={{ width: '100%' }}
-                  disabled
-                >
-                  <Phone className="h-4 w-4" />
-                  <span>
-                    {elderName.trim()
-                      ? formatTemplate(t.callContactBtn, { name: elderName.trim() })
-                      : t.callFatherBtn}
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn b-blue opacity-75 cursor-default"
+                style={{ width: '100%' }}
+                disabled
+              >
+                <Phone className="h-4 w-4" />
+                <span>
+                  {elderName.trim()
+                    ? formatTemplate(t.callContactBtn, { name: elderName.trim() })
+                    : t.callFatherBtn}
+                </span>
+              </button>
             </div>
 
             {/* Daily Wellness & Health Telemetry for Caregiver */}
@@ -271,9 +277,9 @@ export function FamilyDesktop({
               <div className="flex items-center justify-between mb-2">
                 <span className="tag t-low flex items-center gap-1 text-xs">
                   <HeartPulse className="h-3.5 w-3.5" />
-                  <span>Daily Health Check</span>
+                  <span>{t.dailyHealthTelemetryTitle}</span>
                 </span>
-                <span className="text-xs text-mut font-semibold">Today</span>
+                <span className="text-xs text-mut font-semibold">{t.todayLabel}</span>
               </div>
 
               <div className="space-y-2 text-xs">
@@ -281,10 +287,10 @@ export function FamilyDesktop({
                 <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-line">
                   <div className="flex items-center gap-2">
                     <Smile className="h-4 w-4 text-ok" />
-                    <b>Wellness Check-in</b>
+                    <b>{t.wellnessCheckInLabel}</b>
                   </div>
                   <span className="text-ok font-bold">
-                    {checkInStatus?.checked_in_today ? 'Completed · On Time' : 'Pending'}
+                    {checkInStatus?.checked_in_today ? t.completedOnTime : t.pendingLabel}
                   </span>
                 </div>
 
@@ -292,10 +298,14 @@ export function FamilyDesktop({
                 <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-line">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="h-4 w-4 text-blue" />
-                    <b>Medications</b>
+                    <b>{t.medicationsLabel}</b>
                   </div>
                   <span className="font-bold text-ink">
-                    {dailyRoutine?.completed_slots ?? 0}/{dailyRoutine?.total_slots ?? 0} taken ({dailyRoutine?.adherence_percentage ?? 0}%)
+                    {formatTemplate(t.takenOfLabel, {
+                      done: String(dailyRoutine?.completed_slots ?? 0),
+                      total: String(dailyRoutine?.total_slots ?? 0),
+                    })}{' '}
+                    ({dailyRoutine?.adherence_percentage ?? 0}%)
                   </span>
                 </div>
 
@@ -304,7 +314,7 @@ export function FamilyDesktop({
                   <div className="flex items-center justify-between p-2 rounded-lg bg-white border border-line">
                     <div className="flex items-center gap-2">
                       <Calendar className="h-4 w-4 text-warn" />
-                      <b>Doctor Visit</b>
+                      <b>{t.doctorVisitLabel}</b>
                     </div>
                     <span className="text-mut font-semibold">
                       {nextAppt.doctor_name}
@@ -339,12 +349,12 @@ export function FamilyDesktop({
             <form onSubmit={handleSaveContact} className="flex flex-col gap-4">
               <div>
                 <label className="block text-xs font-bold text-mut mb-1">
-                  Full Name
+                  {t.fullNameLabel}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Family member's name"
+                  placeholder={t.fullNamePlaceholder}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="w-full rounded-xl border border-line p-3 text-sm focus:border-blue focus:outline-none"
@@ -353,23 +363,23 @@ export function FamilyDesktop({
 
               <div>
                 <label className="block text-xs font-bold text-mut mb-1">
-                  Relationship
+                  {t.relationshipLabel}
                 </label>
                 <select
                   value={relation}
                   onChange={(e) => setRelation(e.target.value)}
                   className="w-full rounded-xl border border-line p-3 text-sm focus:border-blue focus:outline-none bg-white"
                 >
-                  <option value="Son">Son</option>
-                  <option value="Daughter">Daughter</option>
-                  <option value="Spouse">Spouse</option>
-                  <option value="Friend">Friend / Relative</option>
+                  <option value="Son">{t.relationships.Son}</option>
+                  <option value="Daughter">{t.relationships.Daughter}</option>
+                  <option value="Spouse">{t.relationships.Spouse}</option>
+                  <option value="Friend">{t.relationships.Friend}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-mut mb-1">
-                  Phone Number
+                  {t.phoneNumberLabel}
                 </label>
                 <input
                   type="tel"
@@ -388,7 +398,7 @@ export function FamilyDesktop({
                   className="b-blue btn"
                   style={{ flex: 1 }}
                 >
-                  {isSaving ? 'Saving…' : 'Save Member'}
+                  {isSaving ? t.savingLabel : t.saveMemberBtn}
                 </button>
                 <button
                   type="button"
@@ -396,7 +406,7 @@ export function FamilyDesktop({
                   className="btn b-line"
                   style={{ width: 'auto', margin: 0 }}
                 >
-                  Cancel
+                  {t.cancelBtn}
                 </button>
               </div>
             </form>

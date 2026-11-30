@@ -9,7 +9,6 @@ import {
 import { formatTemplate, STRINGS } from '../../i18n';
 import type { LanguageCode, ScamAnalysisResult } from '../../types/api';
 import { GuardianCharacter } from '../character/GuardianCharacter';
-import { MarkdownView } from './MarkdownView';
 
 export interface VerdictCardProps {
   result: ScamAnalysisResult;
@@ -93,9 +92,7 @@ export function VerdictCard({
 
         <div>
           <h2>{title}</h2>
-          <div className="text-sm opacity-95">
-            <MarkdownView content={result.explanation} />
-          </div>
+          <p>{result.explanation}</p>
         </div>
       </div>
 
@@ -175,8 +172,8 @@ export function VerdictCard({
             <PhoneCall className="h-5 w-5" />
             <span>
               {isAlertSent
-                ? 'Preview created — no message sent'
-                : `Preview alert for ${primaryContactName}`}
+                ? t.previewAlertCreatedBtn
+                : formatTemplate(t.previewAlertForBtn, { name: primaryContactName })}
             </span>
           </button>
         )}

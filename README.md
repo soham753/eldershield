@@ -15,7 +15,7 @@
 |:---|:---:|:---|
 | **Public GitHub project** | Verify | Confirm repository visibility and that no secrets are tracked before submission. |
 | **Docker setup and port 3000** | Configured | Run `docker compose up --build` in a clean environment and verify the main screen; the clean launch has not yet been verified. |
-| **No-key startup** | Implemented | Rule-based checks and in-memory demo storage do not require keys; generative AI and cloud speech require working providers. Verify a clean Docker launch without an `.env` file. |
+| **No-key startup** | Implemented | Rule-based checks and the bundled MongoDB service do not require keys; generative AI and cloud speech require working providers. Verify a clean Docker launch without an `.env` file. |
 | **Environment example** | Included | `.env.example` documents optional configuration; never commit real secrets. |
 | **Original code** | Verify | Confirm the submission meets the organizer's 300-line requirement. |
 | **Demo video and PDF deck** | Outstanding | Record and upload a public or unlisted video of at most three minutes and prepare the text-readable pitch PDF. |
@@ -40,13 +40,15 @@ ElderShield is a voice-first, elder-accessible AI companion featuring **Kavach**
 
 ## 🚀 One-Command Quick Start (Docker)
 
-Start the entire system (React Frontend + FastAPI/LangGraph Backend) with one command:
+Start the entire system (React frontend, FastAPI backend, and MongoDB) with one command:
 
 ```bash
 docker compose up --build
 ```
 
 The Docker backend runs without auto-reload. After changing backend files or dependencies, rebuild and restart with `docker compose up --build`. For backend auto-reload during local development, use the command below without Docker.
+
+When `MONGODB_URI` is configured in an `.env` file, Docker uses that database. Otherwise, it connects to its bundled MongoDB service, whose named volume survives normal container restarts. `docker compose down -v` deletes that volume. Data is not automatically copied between separate databases.
 
 Open your browser at:
 👉 **[http://localhost:3000](http://localhost:3000)**
@@ -71,7 +73,7 @@ In strict compliance with hackathon prototype guidelines:
 
 When no `.env` file or API keys are configured, the system automatically activates its **Deterministic Safety Floor**:
 1. **Rule-based checks:** Local patterns identify some warning signs, but can miss scams or flag benign text.
-2. **In-memory demo storage:** Notes, contacts, medicine logs and history may be lost when the backend restarts.
+2. **MongoDB storage:** Docker starts MongoDB with a persistent volume. If MongoDB is unavailable, saving and retrieving records is unavailable until it reconnects.
 3. **Provider limits:** General AI chat and AI-driven note creation require an available provider. Browser speech depends on the browser and installed voices.
 
 ### Optional External Services (For Live Generative LLM & Neural Voice)
@@ -86,7 +88,7 @@ cp .env.example .env
 | `GROQ_API_KEY` | Ultra-fast token streaming & Whisper STT | `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, Whisper Large v3 Turbo |
 | `GEMINI_API_KEY` | Optional AI reasoning | Google Gemini language model |
 | `DEEPGRAM_API_KEY` | Low-latency Speech-to-Text & TTS | Deepgram Nova-3 audio transcription |
-| `MONGODB_URI` | Persistent cloud database | MongoDB Atlas (falls back to in-memory if omitted) |
+| `MONGODB_URI` | MongoDB connection | Used for local and Docker runs; if blank, Docker uses its bundled MongoDB service |
 
 ---
 
@@ -252,7 +254,7 @@ eldershield/
 │   │   ├── api/               # REST routers (chat, notes, routine, checkin, etc.)
 │   │   ├── core/              # Config, logging, settings
 │   │   ├── llm_section/       # LangGraph multi-agent graph, nodes, tools & prompts
-│   │   ├── repositories/      # Hybrid data storage (in-memory + MongoDB Atlas)
+│   │   ├── repositories/      # Data access for MongoDB
 │   │   └── schemas/           # Pydantic schemas
 │   └── tests/                 # Backend tests
 └── eld_frontend/              # React 18 + TypeScript + Vite Frontend

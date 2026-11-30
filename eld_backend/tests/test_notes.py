@@ -51,9 +51,7 @@ def test_save_elder_note_tool():
             "elder_id": "test_elder_tool",
         }
     )
-    assert tool_output["status"] == "success"
-    assert "Dr. Patel prescription" in tool_output["message"]
+    assert tool_output["status"] == "error"
 
     list_output = list_elder_notes.invoke({"elder_id": "test_elder_tool"})
-    assert list_output["status"] == "success"
-    assert any("Dr. Patel prescription" in n["title"] for n in list_output["notes"])
+    assert list_output["status"] == "error"

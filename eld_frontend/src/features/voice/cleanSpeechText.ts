@@ -6,7 +6,7 @@ export function cleanSpeechText(text: string): string {
     .replace(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/gu, '')
     .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '')
     .replace(/[#*_~`>|{}\[\]\\]/g, ' ')
-    .replace(/[^\p{L}\p{M}\p{N}\s.,!?।॥'’:-]/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\p{Sc}%\/\s.,!?।॥'’:-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

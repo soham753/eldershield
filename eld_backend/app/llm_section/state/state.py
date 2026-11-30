@@ -23,6 +23,7 @@ class AgentState(TypedDict):
     active_node: NotRequired[str | None]
     user_time: NotRequired[str | None]
     user_timezone: NotRequired[str | None]
+    voice_call_mode: NotRequired[bool]
     db: NotRequired[Any]
     risk_level: NotRequired[str]
     category: NotRequired[str]

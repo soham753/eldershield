@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { EmergencyBranchModal } from './components/analysis/EmergencyBranchModal';
 import { Toast } from './components/common/Toast';
 import { LanguagePickerScreen } from './components/onboarding/LanguagePickerScreen';
 import { SettingsView } from './components/settings/SettingsView';
 import { ScreenshotCheckModal } from './components/text/ScreenshotCheckModal';
-import { VoiceInteraction } from './components/voice/VoiceInteraction';
 import { useSpeechSynthesis } from './features/voice/useSpeechSynthesis';
-import { useVoiceraVoice } from './features/voice/useVoiceraVoice';
 import { getVoiceVariant, saveVoiceVariant } from './features/voice/voicePreference';
 import { nextUndismissedReminder, reminderKey } from './features/reminders/dueReminder';
 import { useBreakpoint } from './hooks/useBreakpoint';
@@ -16,15 +14,10 @@ import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
 import { CheckPage } from './pages/CheckPage';
 import { FamilyDesktop } from './pages/Family.desktop';
-import { FamilyMobile } from './pages/Family.mobile';
 import { HistoryDesktop } from './pages/History.desktop';
-import { HistoryMobile } from './pages/History.mobile';
 import { HomeDesktop } from './pages/Home.desktop';
-import { HomeMobile } from './pages/Home.mobile';
 import { LearnDesktop } from './pages/Learn.desktop';
-import { LearnMobile } from './pages/Learn.mobile';
 import { ResultDesktop } from './pages/Result.desktop';
-import { ResultMobile } from './pages/Result.mobile';
 import { RoutinePage } from './pages/RoutinePage';
 import { NotesPage } from './pages/NotesPage';
 import {
@@ -35,6 +28,7 @@ import {
   fetchHealth,
   fetchHistory,
   fetchDueNotes,
+  subscribeHealth,
 } from './services/api';
 import type {
   ActiveTab,
@@ -42,7 +36,6 @@ import type {
   LanguageCode,
   ScamAnalysisResult,
   TrustedContact,
-  VoiceState,
 } from './types/api';
 
 const TAB_ROUTES: Record<ActiveTab, string> = {
@@ -69,6 +62,25 @@ function pathToTab(pathname: string): ActiveTab {
   return 'home';
 }
 
+const VALID_LANGUAGES = new Set<LanguageCode>(['gu', 'hi', 'en', 'mr', 'ta', 'bn']);
+const VALID_FONT_SIZES = new Set<'normal' | 'large' | 'xlarge'>(['normal', 'large', 'xlarge']);
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
 export function App() {
   const { isDesktop } = useBreakpoint();
   const location = useLocation();
@@ -78,33 +90,41 @@ export function App() {
 
   // 1. Language & First-launch Onboarding
   const [language, setLanguage] = useState<LanguageCode>(() => {
-    return (localStorage.getItem('eldershield_lang') as LanguageCode) || 'gu';
+    const saved = readStorage('eldershield_lang') as LanguageCode | null;
+    return saved && VALID_LANGUAGES.has(saved) ? saved : 'gu';
   });
   const [showLanguagePicker, setShowLanguagePicker] = useState<boolean>(() => {
-    return !localStorage.getItem('eldershield_lang');
+    return !readStorage('eldershield_lang');
   });
 
   // 2. Elder Profile & Accessibility Settings
   const [elderName, setElderName] = useState<string>(() => {
-    return localStorage.getItem('eldershield_elder_name') || '';
+    return readStorage('eldershield_elder_name') || '';
   });
   const [fontSize, setFontSize] = useState<'normal' | 'large' | 'xlarge'>(() => {
-    return (localStorage.getItem('eldershield_font_size') as 'normal' | 'large' | 'xlarge') || 'normal';
+    const saved = readStorage('eldershield_font_size') as 'normal' | 'large' | 'xlarge' | null;
+    return saved && VALID_FONT_SIZES.has(saved) ? saved : 'normal';
   });
   const [voiceAutoRead, setVoiceAutoRead] = useState<boolean>(() => {
-    const saved = localStorage.getItem('eldershield_voice_autoread');
+    const saved = readStorage('eldershield_voice_autoread');
     return saved !== null ? saved === 'true' : true;
   });
   const [speechSpeed, setSpeechSpeed] = useState<number>(() => {
-    const saved = localStorage.getItem('eldershield_speech_speed');
-    return saved ? parseFloat(saved) : 0.85;
+    const saved = readStorage('eldershield_speech_speed');
+    const parsed = saved ? parseFloat(saved) : 0.85;
+    return Number.isFinite(parsed) ? Math.min(1.5, Math.max(0.5, parsed)) : 0.85;
+  });
+  const [callPauseMs, setCallPauseMs] = useState<number>(() => {
+    const saved = readStorage('eldershield_call_pause_ms');
+    const parsed = saved ? parseInt(saved, 10) : 1800;
+    return parsed === 2800 ? 2800 : 1800;
   });
   const [voiceVariant, setVoiceVariant] = useState<'default' | 'alternate'>(getVoiceVariant);
   const [autoDetectLanguage, setAutoDetectLanguage] = useState(() => {
-    try { return localStorage.getItem('eldershield_auto_detect_language') !== 'false'; } catch { return true; }
+    return readStorage('eldershield_auto_detect_language') !== 'false';
   });
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
-    const saved = localStorage.getItem('eldershield_reduced_motion');
+    const saved = readStorage('eldershield_reduced_motion');
     if (saved !== null) return saved === 'true';
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -112,45 +132,66 @@ export function App() {
     return false;
   });
   const [useLocalizedNumerals, setUseLocalizedNumerals] = useState<boolean>(() => {
-    return localStorage.getItem('eldershield_local_numerals') === 'true';
+    return readStorage('eldershield_local_numerals') === 'true';
   });
   const [showSettings, setShowSettings] = useState(false);
 
   // 3. App & Conversation State
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
-  const [showVoiceScreen, setShowVoiceScreen] = useState(false);
-  const [voiceResult, setVoiceResult] = useState<ScamAnalysisResult | null>(null);
   const [analysisResult, setAnalysisResult] = useState<ScamAnalysisResult | null>(null);
   const [pendingChatPrompt, setPendingChatPrompt] = useState<string | null>(null);
+  const [pendingStartCall, setPendingStartCall] = useState(false);
   const [history, setHistory] = useState<HistoryItemSummary[]>([]);
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [deepgramConfigured, setDeepgramConfigured] = useState(false);
+  const [storageState, setStorageState] = useState<'ok' | 'disconnected' | 'offline'>('ok');
+  const [storageAvailable, setStorageAvailable] = useState(false);
   const [alertSent, setAlertSent] = useState(false);
 
   // 4. Modals & Feedback
   const [showScreenshotSheet, setShowScreenshotSheet] = useState(false);
   const [showEmergencyModal, setShowEmergencyModal] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{ text: string; id: number } | null>(null);
+  const toastCounterRef = useRef(0);
+  const hasShownKeyToastRef = useRef(false);
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const [dueReminder, setDueReminder] = useState<{ key: string; title: string } | null>(null);
-  const [dismissedReminders, setDismissedReminders] = useState<string[]>([]);
+  const [dismissedReminders, setDismissedReminders] = useState<string[]>(() => {
+    const raw = readStorage('eldershield_dismissed_reminders');
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const dismissedRemindersRef = useRef<string[]>(dismissedReminders);
   const [speakingCardId, setSpeakingCardId] = useState<string | null>(null);
 
   const { isSpeaking, speak, stop } = useSpeechSynthesis();
 
   const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
+    toastCounterRef.current += 1;
+    setToastState({ text: msg, id: toastCounterRef.current });
   }, []);
 
   // Apply root accessibility attributes
   useEffect(() => {
     document.documentElement.setAttribute('data-font-size', fontSize);
-    localStorage.setItem('eldershield_font_size', fontSize);
+    writeStorage('eldershield_font_size', fontSize);
   }, [fontSize]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-reduced-motion', reducedMotion ? 'true' : 'false');
-    localStorage.setItem('eldershield_reduced_motion', reducedMotion.toString());
+    writeStorage('eldershield_reduced_motion', reducedMotion.toString());
   }, [reducedMotion]);
+
+  useEffect(() => {
+    dismissedRemindersRef.current = dismissedReminders;
+    writeStorage('eldershield_dismissed_reminders', JSON.stringify(dismissedReminders.slice(-100)));
+  }, [dismissedReminders]);
 
   useEffect(() => {
     document.documentElement.setAttribute('lang', language);
@@ -168,92 +209,52 @@ export function App() {
 
   useEffect(() => {
     fetchHealth()
-      .then((h) => setIsDemoMode(h.demo_mode))
+      .then((h) => {
+        setIsDemoMode(Boolean(h.demo_mode));
+        setDeepgramConfigured(Boolean(h.providers.deepgram_configured));
+        if (h.demo_mode && !hasShownKeyToastRef.current) {
+          hasShownKeyToastRef.current = true;
+          showToast(STRINGS[languageRef.current].toastAiKeyNotSet);
+        }
+      })
       .catch(() => setIsDemoMode(false));
-    refreshData();
-  }, [refreshData]);
+  }, [refreshData, showToast]);
+
+  useEffect(() => subscribeHealth((health) => {
+    const available = health?.providers.mongodb_connected === true;
+    setStorageAvailable(available);
+    setStorageState(available ? 'ok' : health ? 'disconnected' : 'offline');
+    if (health) {
+      const demo = Boolean(health.demo_mode);
+      setIsDemoMode(demo);
+      setDeepgramConfigured(Boolean(health.providers.deepgram_configured));
+      if (demo && !hasShownKeyToastRef.current) {
+        hasShownKeyToastRef.current = true;
+        showToast(STRINGS[languageRef.current].toastAiKeyNotSet);
+      }
+    }
+  }), [showToast]);
+
+  useEffect(() => { if (storageAvailable) void refreshData(); }, [storageAvailable, refreshData]);
 
   useEffect(() => {
+    if (!storageAvailable) { setDueReminder(null); return; }
     let active = true;
     const checkReminders = async () => {
       try {
         const notes = await fetchDueNotes();
-        const due = nextUndismissedReminder(notes, dismissedReminders);
+        const due = nextUndismissedReminder(notes, dismissedRemindersRef.current);
         if (active) setDueReminder(due ? { key: reminderKey(due), title: due.title } : null);
       } catch { /* The schedule page reports connection errors. */ }
     };
     void checkReminders();
     const timer = window.setInterval(checkReminders, 30000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [dismissedReminders, location.pathname]);
+  }, [storageAvailable]);
 
-  // Voice handler for when speech finishes in overlay
-  const handleVoiceTranscriptReady = useCallback(
-    async (finalTranscript: string, detectedLanguage?: LanguageCode) => {
-      if (!finalTranscript.trim()) return;
-      stop();
-      setVoiceState('analyzing');
-      try {
-        const res = await analyzeText(finalTranscript, detectedLanguage || language);
-        setVoiceResult(res);
-        setAnalysisResult(res);
-        setVoiceState('completed');
-        setShowVoiceScreen(false);
-        setAlertSent(false);
-        await refreshData();
-        navigate('/result');
-        if (voiceAutoRead) {
-          speak(res.explanation, res.language, speechSpeed);
-        }
-      } catch {
-        setVoiceState('error');
-        showToast(STRINGS[language].toastMicError);
-      }
-    },
-    [language, refreshData, showToast, speak, speechSpeed, voiceAutoRead, stop, navigate],
-  );
-
-  const overlayVoice = useVoiceraVoice({
-    language,
-    autoListen: false,
-    voiceEnabled: voiceAutoRead,
-    isThinking: voiceState === 'analyzing',
-    speechRate: speechSpeed,
-    autoDetectLanguage,
-    onSendTranscript: handleVoiceTranscriptReady,
-  });
-
-  // Cleanly teardown overlay voice when user navigates to /chat
-  useEffect(() => {
-    if (location.pathname === '/chat' && showVoiceScreen) {
-      overlayVoice.stopListening(false);
-      setShowVoiceScreen(false);
-    }
-  }, [location.pathname, overlayVoice, showVoiceScreen]);
-
-  const handleStartVoice = () => {
-    stop();
-    if (!overlayVoice.isSupported) {
-      showToast(STRINGS[language].toastVoiceUnsupported);
-      navigate('/check');
-      return;
-    }
-    setVoiceResult(null);
-    overlayVoice.resetTranscript();
-    setShowVoiceScreen(true);
-    setVoiceState('listening');
-    overlayVoice.startListening();
-  };
-
-  const handleStopAndAnalyze = () => {
-    overlayVoice.stopListening(true);
-  };
-
-  const handleCancelVoice = () => {
-    overlayVoice.stopListening(false);
-    stop();
-    setVoiceState('idle');
-    setShowVoiceScreen(false);
+  const dismissDueReminder = (key: string) => {
+    setDismissedReminders((ids) => (ids.includes(key) ? ids : [...ids, key]));
+    setDueReminder((curr) => (curr?.key === key ? null : curr));
   };
 
   const handleAnalyzeText = async (text: string, langHint = language) => {
@@ -262,23 +263,24 @@ export function App() {
       const res = await analyzeText(text, langHint);
       setAnalysisResult(res);
       setShowScreenshotSheet(false);
-      setShowVoiceScreen(false);
-      setVoiceState('result');
       setAlertSent(false);
       navigate('/result');
       await refreshData();
+      if (res.demo_mode || !res.model_assisted) {
+        showToast(STRINGS[language].toastAiKeyNotSet);
+      }
       if (voiceAutoRead) {
         speak(res.explanation, res.language, speechSpeed);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not complete safety check right now.';
+      const msg = err instanceof Error ? err.message : STRINGS[language].analysisFailedFallback;
       showToast(msg);
     }
   };
 
   const handleSelectLanguage = (code: LanguageCode, playGreeting = true) => {
     setLanguage(code);
-    localStorage.setItem('eldershield_lang', code);
+    writeStorage('eldershield_lang', code);
     setShowLanguagePicker(false);
     stop();
     if (playGreeting) {
@@ -288,6 +290,7 @@ export function App() {
 
   const handleTabChange = (tab: ActiveTab) => {
     stop();
+    setSpeakingCardId(null);
     navigate(TAB_ROUTES[tab]);
   };
 
@@ -306,10 +309,10 @@ export function App() {
         setAlertSent(true);
         showToast(preview.message_preview);
       } catch {
-        showToast('Could not create an alert preview. No message was sent.');
+        showToast(STRINGS[language].alertPreviewToastFailed);
       }
     } else {
-      showToast('Add a trusted contact first. No message was sent.');
+      showToast(STRINGS[language].addTrustedContactFirstToast);
     }
   };
 
@@ -327,14 +330,17 @@ export function App() {
       });
       setContacts((prev) => [created, ...prev]);
       showToast(STRINGS[language].toastContactSaved);
-    } catch {
+    } catch (err) {
       showToast(STRINGS[language].errContactSaveFailed);
+      throw err;
     }
   };
 
   const handlePlayCardSpeech = (cardId: string, text: string) => {
     setSpeakingCardId(cardId);
-    speak(text, language, speechSpeed);
+    speak(text, language, speechSpeed, () => {
+      setSpeakingCardId((curr) => (curr === cardId ? null : curr));
+    });
   };
 
   const handleStopSpeech = () => {
@@ -349,49 +355,30 @@ export function App() {
       <Route
         path="/"
         element={
-          isDesktop ? (
-            <HomeDesktop
-              language={language}
-              elderName={elderName}
-              history={history}
-              primaryContact={primaryContact}
-              useLocalizedNumerals={useLocalizedNumerals}
-              speakingCardId={speakingCardId}
-              onStartVoice={() => navigate('/check')}
-              onOpenTextCheck={() => navigate('/check')}
-              onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
-              onGoToLearn={() => navigate('/learn')}
-              onGoToRoutine={() => navigate('/routine')}
-              onSeeAllHistory={() => navigate('/history')}
-              onSelectHistoryItem={(res) => {
-                setAnalysisResult(res);
-                navigate('/result');
-              }}
-              onPlayCardSpeech={handlePlayCardSpeech}
-              onStopSpeech={handleStopSpeech}
-            />
-          ) : (
-            <HomeMobile
-              language={language}
-              elderName={elderName}
-              history={history}
-              primaryContact={primaryContact}
-              useLocalizedNumerals={useLocalizedNumerals}
-              speakingCardId={speakingCardId}
-              onStartVoice={() => navigate('/check')}
-              onOpenTextCheck={() => navigate('/check')}
-              onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
-              onGoToLearn={() => navigate('/learn')}
-              onGoToRoutine={() => navigate('/routine')}
-              onSeeAllHistory={() => navigate('/history')}
-              onSelectHistoryItem={(res) => {
-                setAnalysisResult(res);
-                navigate('/result');
-              }}
-              onPlayCardSpeech={handlePlayCardSpeech}
-              onStopSpeech={handleStopSpeech}
-            />
-          )
+          <HomeDesktop
+            language={language}
+            elderName={elderName}
+            history={history}
+            primaryContact={primaryContact}
+            useLocalizedNumerals={useLocalizedNumerals}
+            speakingCardId={speakingCardId}
+            storageAvailable={storageAvailable}
+            onStartVoice={() => {
+              setPendingStartCall(true);
+              navigate('/check');
+            }}
+            onOpenTextCheck={() => navigate('/check')}
+            onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
+            onGoToLearn={() => navigate('/learn')}
+            onGoToRoutine={() => navigate('/routine')}
+            onSeeAllHistory={() => navigate('/history')}
+            onSelectHistoryItem={(res) => {
+              setAnalysisResult(res);
+              navigate('/result');
+            }}
+            onPlayCardSpeech={handlePlayCardSpeech}
+            onStopSpeech={handleStopSpeech}
+          />
         }
       />
       <Route
@@ -401,22 +388,17 @@ export function App() {
             language={language}
             elderName={elderName}
             primaryContact={primaryContact}
+            voiceAutoRead={voiceAutoRead}
+            speechSpeed={speechSpeed}
+            callPauseMs={callPauseMs}
             autoDetectLanguage={autoDetectLanguage}
-            analysisResult={analysisResult}
-            isSpeaking={isSpeaking}
-            alertSent={alertSent}
-            onAnalyzeText={handleAnalyzeText}
-            onStartVoice={handleStartVoice}
-            onOpenScreenshotCheck={() => setShowScreenshotSheet(true)}
-            onPlaySpeech={(txt) => speak(txt, language, speechSpeed)}
-            onStopSpeech={handleStopSpeech}
-            onAlertFamily={handleAlertFamily}
-            onResetCheck={() => {
-              handleStopSpeech();
-              setAnalysisResult(null);
-            }}
-            onOpenEmergencyModal={() => setShowEmergencyModal(true)}
-            onNavigateToChat={() => navigate('/chat')}
+            isAiKeyMissing={isDemoMode}
+            isCloudVoiceKeyMissing={!deepgramConfigured}
+            onShowToast={showToast}
+            initialPrompt={pendingChatPrompt}
+            onConsumeInitialPrompt={() => setPendingChatPrompt(null)}
+            autoStartCall={pendingStartCall}
+            onConsumeStartCall={() => setPendingStartCall(false)}
           />
         }
       />
@@ -429,139 +411,109 @@ export function App() {
             primaryContact={primaryContact}
             voiceAutoRead={voiceAutoRead}
             speechSpeed={speechSpeed}
+            callPauseMs={callPauseMs}
             autoDetectLanguage={autoDetectLanguage}
+            isAiKeyMissing={isDemoMode}
+            isCloudVoiceKeyMissing={!deepgramConfigured}
+            onShowToast={showToast}
             initialPrompt={pendingChatPrompt}
             onConsumeInitialPrompt={() => setPendingChatPrompt(null)}
+            autoStartCall={pendingStartCall}
+            onConsumeStartCall={() => setPendingStartCall(false)}
           />
         }
       />
       <Route
         path="/history"
         element={
-          isDesktop ? (
-            <HistoryDesktop
-              language={language}
-              history={history}
-              isSpeaking={isSpeaking}
-              useLocalizedNumerals={useLocalizedNumerals}
-              onPlaySpeech={(txt, l) => speak(txt, l, speechSpeed)}
-              onStopSpeech={handleStopSpeech}
-              onCheckAnother={() => navigate('/check')}
-            />
-          ) : (
-            <HistoryMobile
-              language={language}
-              history={history}
-              isSpeaking={isSpeaking}
-              useLocalizedNumerals={useLocalizedNumerals}
-              onPlaySpeech={(txt, l) => speak(txt, l, speechSpeed)}
-              onStopSpeech={handleStopSpeech}
-              onCheckAnother={() => navigate('/check')}
-            />
-          )
+          <HistoryDesktop
+            language={language}
+            history={history}
+            isSpeaking={isSpeaking}
+            useLocalizedNumerals={useLocalizedNumerals}
+            onPlaySpeech={(txt, l) => speak(txt, l, speechSpeed)}
+            onStopSpeech={handleStopSpeech}
+            onCheckAnother={() => navigate('/check')}
+          />
         }
       />
       <Route
         path="/routine"
-        element={<RoutinePage language={language} elderName={elderName} />}
+        element={<RoutinePage language={language} elderName={elderName} storageAvailable={storageAvailable} />}
       />
-      <Route path="/notes" element={<NotesPage mode="notes" />} />
-      <Route path="/schedule" element={<NotesPage mode="schedule" />} />
+      <Route
+        path="/notes"
+        element={
+          <NotesPage
+            mode="notes"
+            language={language}
+            storageAvailable={storageAvailable}
+            useLocalizedNumerals={useLocalizedNumerals}
+          />
+        }
+      />
+      <Route
+        path="/schedule"
+        element={
+          <NotesPage
+            mode="schedule"
+            language={language}
+            storageAvailable={storageAvailable}
+            useLocalizedNumerals={useLocalizedNumerals}
+          />
+        }
+      />
       <Route
         path="/family"
         element={
-          isDesktop ? (
-            <FamilyDesktop
-              language={language}
-              elderName={elderName}
-              contacts={contacts}
-              onAddContact={handleAddContact}
-            />
-          ) : (
-            <FamilyMobile
-              language={language}
-              elderName={elderName}
-              contacts={contacts}
-              onAddContact={handleAddContact}
-            />
-          )
+          <FamilyDesktop
+            language={language}
+            elderName={elderName}
+            contacts={contacts}
+            storageAvailable={storageAvailable}
+            voiceAutoRead={voiceAutoRead}
+            onAddContact={handleAddContact}
+          />
         }
       />
       <Route
         path="/learn"
         element={
-          isDesktop ? (
-            <LearnDesktop
-              language={language}
-              speakingCardId={speakingCardId}
-              onPlayCardSpeech={handlePlayCardSpeech}
-              onStopSpeech={handleStopSpeech}
-              onTestExample={(example) => {
-                navigate('/check');
-                handleAnalyzeText(example);
-              }}
-            />
-          ) : (
-            <LearnMobile
-              language={language}
-              speakingCardId={speakingCardId}
-              onPlayCardSpeech={handlePlayCardSpeech}
-              onStopSpeech={handleStopSpeech}
-              onTestExample={(example) => {
-                navigate('/check');
-                handleAnalyzeText(example);
-              }}
-            />
-          )
+          <LearnDesktop
+            language={language}
+            speakingCardId={speakingCardId}
+            onPlayCardSpeech={handlePlayCardSpeech}
+            onStopSpeech={handleStopSpeech}
+            onTestExample={(example) => {
+              navigate('/check');
+              handleAnalyzeText(example);
+            }}
+          />
         }
       />
       <Route
         path="/result"
         element={
           analysisResult ? (
-            isDesktop ? (
-              <ResultDesktop
-                result={analysisResult}
-                language={language}
-                elderName={elderName}
-                isSpeaking={isSpeaking}
-                primaryContact={primaryContact}
-                alertSent={alertSent}
-                useLocalizedNumerals={useLocalizedNumerals}
-                onPlaySpeech={() =>
-                  speak(analysisResult.explanation, analysisResult.language, speechSpeed)
-                }
-                onStopSpeech={handleStopSpeech}
-                onAlertFamily={handleAlertFamily}
-                onCheckAnother={() => {
-                  handleStopSpeech();
-                  setAnalysisResult(null);
-                  setVoiceState('idle');
-                  navigate('/check');
-                }}
-              />
-            ) : (
-              <ResultMobile
-                result={analysisResult}
-                language={language}
-                elderName={elderName}
-                isSpeaking={isSpeaking}
-                primaryContact={primaryContact}
-                alertSent={alertSent}
-                useLocalizedNumerals={useLocalizedNumerals}
-                onPlaySpeech={() =>
-                  speak(analysisResult.explanation, analysisResult.language, speechSpeed)
-                }
-                onStopSpeech={handleStopSpeech}
-                onAlertFamily={handleAlertFamily}
-                onCheckAnother={() => {
-                  handleStopSpeech();
-                  setAnalysisResult(null);
-                  setVoiceState('idle');
-                  navigate('/check');
-                }}
-              />
-            )
+            <ResultDesktop
+              result={analysisResult}
+              language={language}
+              elderName={elderName}
+              isSpeaking={isSpeaking}
+              primaryContact={primaryContact}
+              alertSent={alertSent}
+              useLocalizedNumerals={useLocalizedNumerals}
+              onPlaySpeech={() =>
+                speak(analysisResult.explanation, analysisResult.language, speechSpeed)
+              }
+              onStopSpeech={handleStopSpeech}
+              onAlertFamily={handleAlertFamily}
+              onCheckAnother={() => {
+                handleStopSpeech();
+                setAnalysisResult(null);
+                navigate('/check');
+              }}
+            />
           ) : (
             <Navigate to="/check" replace />
           )
@@ -571,16 +523,13 @@ export function App() {
     </Routes>
   );
 
-  const getOverlayErrorText = () => {
-    const code = overlayVoice.voiceError;
-    if (!code) return null;
-    const t = STRINGS[language];
-    if (code === 'mic_denied') return t.toastMicError;
-    if (code === 'no_speech') return t.toastNoSpeech;
-    if (code === 'unsupported') return t.toastVoiceUnsupported;
-    if (code === 'network') return 'Speech transcription is unavailable. Try again or type your message.';
-    return t.toastMicError;
-  };
+  const t = STRINGS[language];
+  const storageWarning =
+    storageState === 'disconnected'
+      ? t.storageDisconnectedBanner
+      : storageState === 'offline'
+        ? t.backendUnavailableBanner
+        : '';
 
   return (
     <>
@@ -602,6 +551,7 @@ export function App() {
           onOpenSettings={() => setShowSettings(true)}
           onTriggerDemoPanel={() => {}}
         >
+          {storageWarning && <p role="status" className="card" style={{ marginBottom: '1rem' }}>{storageWarning}</p>}
           {routesContent}
         </DesktopShell>
       ) : (
@@ -614,35 +564,36 @@ export function App() {
           onOpenSettings={() => setShowSettings(true)}
           onTriggerDemoPanel={() => {}}
         >
+          {storageWarning && <p role="status" className="card" style={{ marginBottom: '1rem' }}>{storageWarning}</p>}
           {routesContent}
         </MobileShell>
       )}
 
-      {/* Full-Screen Dark Voice Overlay */}
-      <VoiceInteraction
-        isOpen={showVoiceScreen}
-        voiceState={overlayVoice.voiceError ? 'error' : overlayVoice.isTranscribing ? 'transcribing' : voiceState}
-        language={language}
-        audioLevel={overlayVoice.audioLevel}
-        liveTranscript={overlayVoice.liveTranscript}
-        sttProvider="webspeech"
-        errorMessage={getOverlayErrorText()}
-        silenceSecondsRemaining={overlayVoice.silenceSecondsRemaining}
-        analysisResult={voiceResult}
-        isSpeaking={isSpeaking}
-        onLanguageChange={(code) => handleSelectLanguage(code, false)}
-        onStartListening={handleStartVoice}
-        onStopAndAnalyze={handleStopAndAnalyze}
-        onCancel={handleCancelVoice}
-        onTypeInstead={() => {
-          handleCancelVoice();
-          navigate('/check');
-        }}
-      />
-
       {/* Global Toast Component */}
-      <Toast message={toastMessage} onClose={() => setToastMessage(null)} />
-      {dueReminder && <div role="status" className="reminder-banner"><span>Reminder: <strong>{dueReminder.title}</strong></span><button type="button" onClick={() => { navigate('/schedule'); setDismissedReminders((ids) => [...ids, dueReminder.key]); }}>View schedule</button><button type="button" aria-label="Dismiss reminder" onClick={() => setDismissedReminders((ids) => [...ids, dueReminder.key])}>×</button></div>}
+      <Toast key={toastState?.id} message={toastState?.text ?? null} onClose={() => setToastState(null)} />
+      {dueReminder && (
+        <div role="status" className="reminder-banner">
+          <span>
+            {t.reminderPrefixText} <strong>{dueReminder.title}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              navigate('/schedule');
+              dismissDueReminder(dueReminder.key);
+            }}
+          >
+            {t.viewScheduleBtn}
+          </button>
+          <button
+            type="button"
+            aria-label={t.dismissReminderAria}
+            onClick={() => dismissDueReminder(dueReminder.key)}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Screenshot Modal */}
       <ScreenshotCheckModal
@@ -650,6 +601,7 @@ export function App() {
         language={language}
         isSubmitting={false}
         onSubmit={(text) => handleAnalyzeText(text)}
+        onShowToast={showToast}
         onClose={() => setShowScreenshotSheet(false)}
       />
 
@@ -669,6 +621,7 @@ export function App() {
         fontSize={fontSize}
         voiceAutoRead={voiceAutoRead}
         speechSpeed={speechSpeed}
+        callPauseMs={callPauseMs}
         voiceVariant={voiceVariant}
         autoDetectLanguage={autoDetectLanguage}
         reducedMotion={reducedMotion}
@@ -677,16 +630,20 @@ export function App() {
         onLanguageChange={(code) => handleSelectLanguage(code, false)}
         onElderNameChange={(name) => {
           setElderName(name);
-          localStorage.setItem('eldershield_elder_name', name);
+          writeStorage('eldershield_elder_name', name);
         }}
         onFontSizeChange={setFontSize}
         onVoiceAutoReadChange={(enabled) => {
           setVoiceAutoRead(enabled);
-          localStorage.setItem('eldershield_voice_autoread', enabled.toString());
+          writeStorage('eldershield_voice_autoread', enabled.toString());
         }}
         onSpeechSpeedChange={(speed) => {
           setSpeechSpeed(speed);
-          localStorage.setItem('eldershield_speech_speed', speed.toString());
+          writeStorage('eldershield_speech_speed', speed.toString());
+        }}
+        onCallPauseMsChange={(ms) => {
+          setCallPauseMs(ms);
+          writeStorage('eldershield_call_pause_ms', ms.toString());
         }}
         onVoiceVariantChange={(variant) => {
           setVoiceVariant(variant);
@@ -694,14 +651,14 @@ export function App() {
         }}
         onAutoDetectLanguageChange={(enabled) => {
           setAutoDetectLanguage(enabled);
-          try { localStorage.setItem('eldershield_auto_detect_language', String(enabled)); } catch { /* Keep the current-session choice. */ }
+          writeStorage('eldershield_auto_detect_language', String(enabled));
         }}
         onReducedMotionChange={(enabled) => {
           setReducedMotion(enabled);
         }}
         onLocalizedNumeralsChange={(enabled) => {
           setUseLocalizedNumerals(enabled);
-          localStorage.setItem('eldershield_local_numerals', enabled.toString());
+          writeStorage('eldershield_local_numerals', enabled.toString());
         }}
         onGoToFamily={() => {
           setShowSettings(false);

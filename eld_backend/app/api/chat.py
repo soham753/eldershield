@@ -107,6 +107,7 @@ async def stream_chat(payload: StreamChatRequest, request: Request) -> Streaming
             user_time=payload.user_time,
             user_timezone=payload.user_timezone,
             save_history=payload.save_history,
+            voice_call_mode=payload.voice_call_mode,
         ),
         media_type="text/event-stream",
         headers={"X-Chat-Id": chat_id},
@@ -155,6 +156,84 @@ DEFAULT_SUGGESTED_REPLIES: dict[LanguageCode, list[str]] = {
         "What if I already clicked the link?",
         "How do I alert my family?",
     ],
+    "mr": [
+        "मी हा नंबर ब्लॉक करावा का?",
+        "मी चुकून लिंकवर क्लिक केले असल्यास काय करावे?",
+        "माझ्या कुटुंबाला कसे कळवायचे?",
+    ],
+    "ta": [
+        "இந்த எண்ணை நான் பிளாக் செய்ய வேண்டுமா?",
+        "நான் தவறுதலாக இணைப்பைத் தட்டியிருந்தால் என்ன செய்வது?",
+        "என் குடும்பத்திற்கு எப்படி தெரிவிப்பது?",
+    ],
+    "bn": [
+        "আমার কি এই নম্বরটি ব্লক করা উচিত?",
+        "আমি ভুল করে লিংকে ক্লিক করলে কী করব?",
+        "আমার পরিবারকে কীভাবে জানাব?",
+    ],
+}
+
+OFFLINE_CHAT_REPLIES: dict[LanguageCode, dict[str, tuple[str, list[str]]]] = {
+    "gu": {
+        "HIGH": (
+            "છેતરપિંડીના સંકેતો મળ્યા છે. ફોન પર ક્યારેય OTP, PIN કે પાસવર્ડ શેર કરશો નહીં.",
+            ["તરત જ કૉલ કાપી નાખો.", "OTP અથવા PIN ક્યારેય શેર ન કરો.", "1930 સાયબર હેલ્પલાઇન પર કૉલ કરો."],
+        ),
+        "LOW": (
+            "કોઈ મોટો ખતરો દેખાતો નથી, પરંતુ તમારી બેંક વિગતો હંમેશા ખાનગી રાખો.",
+            ["વ્યક્તિગત માહિતી આપતાં પહેલાં સ્વતંત્ર રીતે ખાતરી કરો."],
+        ),
+    },
+    "hi": {
+        "HIGH": (
+            "धोखाधड़ी के संकेत मिले हैं। फ़ोन पर कभी भी OTP, PIN या पासवर्ड साझा न करें।",
+            ["तुरंत कॉल काट दें।", "कभी भी OTP या PIN साझा न करें।", "1930 साइबर हेल्पलाइन पर कॉल करें।"],
+        ),
+        "LOW": (
+            "कोई बड़ा खतरा नहीं मिला, लेकिन अपने बैंक विवरण हमेशा गोपनीय रखें।",
+            ["व्यक्तिगत जानकारी देने से पहले अलग से पुष्टि करें।"],
+        ),
+    },
+    "mr": {
+        "HIGH": (
+            "फसवणुकीची चिन्हे आढळली आहेत. फोनवर कधीही OTP, PIN किंवा पासवर्ड शेअर करू नका.",
+            ["ताबडतोब कॉल कट करा.", "कधीही OTP किंवा PIN शेअर करू नका.", "1930 सायबर हेल्पलाइनवर कॉल करा."],
+        ),
+        "LOW": (
+            "मोठा धोका आढळला नाही, तरीही तुमची बँक माहिती नेहमी सुरक्षित ठेवा.",
+            ["वैयक्तिक माहिती शेअर करण्यापूर्वी स्वतंत्रपणे खात्री करा."],
+        ),
+    },
+    "ta": {
+        "HIGH": (
+            "மோசடி அறிகுறிகள் கண்டறியப்பட்டுள்ளன. தொலைபேசியில் OTP, PIN அல்லது கடவுச்சொல்லைப் பகிர வேண்டாம்.",
+            ["உடனடியாக அழைப்பைத் துண்டிக்கவும்.", "OTP அல்லது PIN-ஐப் பகிர வேண்டாம்.", "1930 சைபர் உதவி எண்ணை அழைக்கவும்."],
+        ),
+        "LOW": (
+            "பெரிய அச்சுறுத்தல் எதுவும் இல்லை, ஆனால் வங்கி விவரங்களை எப்போதும் ரகசியமாக வைத்திருங்கள்.",
+            ["தனிப்பட்ட விவரங்களைப் பகிரும் முன் உறுதிப்படுத்தவும்."],
+        ),
+    },
+    "bn": {
+        "HIGH": (
+            "প্রতারণার লক্ষণ পাওয়া গেছে। ফোনে কখনোই OTP, PIN বা পাসওয়ার্ড শেয়ার করবেন না।",
+            ["অবিলম্বে কল কেটে দিন।", "কখনোই OTP বা PIN শেয়ার করবেন না।", "1930 সাইবার হেল্পলাইনে কল করুন।"],
+        ),
+        "LOW": (
+            "বড় কোনো হুমকি পাওয়া যায়নি, তবে সবসময় আপনার ব্যাংকের তথ্য গোপন রাখুন।",
+            ["ব্যক্তিগত তথ্য দেওয়ার আগে আলাদাভাবে যাচাই করুন।"],
+        ),
+    },
+    "en": {
+        "HIGH": (
+            "Warning signs of fraud detected. Never share OTPs, PINs, or passwords over the phone.",
+            ["Disconnect the call immediately.", "Never share OTP or PIN.", "Call 1930 Cyber helpline."],
+        ),
+        "LOW": (
+            "No strong threats found, but always keep your banking details private.",
+            ["Verify independently before sharing personal details."],
+        ),
+    },
 }
 
 
@@ -214,16 +293,8 @@ async def conversational_turn(
         final_risk = rule_assessment.risk_level
         category = rule_assessment.category
         merged_inds = rule_assessment.indicators
-        reply = (
-            "Warning signs of fraud detected. Never share OTPs, PINs, or passwords over the phone."
-            if final_risk == "HIGH"
-            else "No strong threats found, but always keep your banking details private."
-        )
-        actions = (
-            ["Disconnect the call immediately.", "Never share OTP or PIN.", "Call 1930 Cyber helpline."]
-            if final_risk == "HIGH"
-            else ["Verify independently before sharing personal details."]
-        )
+        lang_fallback = OFFLINE_CHAT_REPLIES.get(lang, OFFLINE_CHAT_REPLIES["en"])
+        reply, actions = lang_fallback["HIGH" if final_risk == "HIGH" else "LOW"]
         suggested = DEFAULT_SUGGESTED_REPLIES.get(lang, [])
         model_assisted = False
 

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
  * Calculates normalized RMS volume (0.0 to 1.0) while isActive is true.
  * Automatically cleans up audio tracks and audio context when inactive.
  */
-export function useMicAudioLevel(isActive: boolean): number {
+export function useMicAudioLevel(isActive: boolean, externalStream?: MediaStream | null): number {
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const animFrameRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -33,24 +33,31 @@ export function useMicAudioLevel(isActive: boolean): number {
 
     async function initAudio() {
       try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const hasExternal = Boolean(
+          externalStream && externalStream.getAudioTracks().some((track) => track.readyState === 'live'),
+        );
+        if (!hasExternal && (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)) {
           return;
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        const stream = hasExternal
+          ? (externalStream as MediaStream)
+          : await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            });
 
         if (!isMounted) {
-          stream.getTracks().forEach((track) => track.stop());
+          if (!hasExternal) {
+            stream.getTracks().forEach((track) => track.stop());
+          }
           return;
         }
 
-        streamRef.current = stream;
+        streamRef.current = hasExternal ? null : stream;
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -58,6 +65,9 @@ export function useMicAudioLevel(isActive: boolean): number {
 
         const audioCtx = new AudioContextClass();
         audioCtxRef.current = audioCtx;
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
 
         const source = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
@@ -113,7 +123,7 @@ export function useMicAudioLevel(isActive: boolean): number {
         audioCtxRef.current = null;
       }
     };
-  }, [isActive]);
+  }, [isActive, externalStream]);
 
   return audioLevel;
 }

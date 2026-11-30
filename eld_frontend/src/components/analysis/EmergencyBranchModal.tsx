@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AlertCircle, Building2, PhoneCall, ShieldAlert, X } from 'lucide-react';
 import { STRINGS } from '../../i18n';
 import type { LanguageCode } from '../../types/api';
@@ -13,6 +14,15 @@ export function EmergencyBranchModal({
   language,
   onClose,
 }: EmergencyBranchModalProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
   const t = STRINGS[language];
 
@@ -33,7 +43,7 @@ export function EmergencyBranchModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t.closeBtn}
             className="text-mut hover:text-ink"
           >
             <X className="h-5 w-5" />
@@ -74,7 +84,7 @@ export function EmergencyBranchModal({
             style={{ margin: 0 }}
           >
             <PhoneCall className="h-4 w-4" />
-            <span>Call 1930 Helpline Now</span>
+            <span>{t.call1930NowBtn}</span>
           </a>
 
           <button
@@ -83,7 +93,7 @@ export function EmergencyBranchModal({
             className="btn b-line"
             style={{ margin: 0 }}
           >
-            Close
+            {t.closeBtn}
           </button>
         </div>
       </div>

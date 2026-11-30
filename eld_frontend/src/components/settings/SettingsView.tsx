@@ -1,5 +1,5 @@
+import { useEffect } from 'react';
 import {
-  Check,
   Globe,
   Settings,
   Type,
@@ -18,6 +18,7 @@ interface SettingsViewProps {
   fontSize: 'normal' | 'large' | 'xlarge';
   voiceAutoRead: boolean;
   speechSpeed: number;
+  callPauseMs?: number;
   voiceVariant: 'default' | 'alternate';
   autoDetectLanguage: boolean;
   reducedMotion: boolean;
@@ -28,6 +29,7 @@ interface SettingsViewProps {
   onFontSizeChange: (size: 'normal' | 'large' | 'xlarge') => void;
   onVoiceAutoReadChange: (enabled: boolean) => void;
   onSpeechSpeedChange: (speed: number) => void;
+  onCallPauseMsChange?: (ms: number) => void;
   onVoiceVariantChange: (variant: 'default' | 'alternate') => void;
   onAutoDetectLanguageChange: (enabled: boolean) => void;
   onReducedMotionChange: (enabled: boolean) => void;
@@ -43,6 +45,7 @@ export function SettingsView({
   fontSize,
   voiceAutoRead,
   speechSpeed,
+  callPauseMs = 1800,
   voiceVariant,
   autoDetectLanguage,
   reducedMotion,
@@ -52,12 +55,22 @@ export function SettingsView({
   onFontSizeChange,
   onVoiceAutoReadChange,
   onSpeechSpeedChange,
+  onCallPauseMsChange,
   onVoiceVariantChange,
   onAutoDetectLanguageChange,
   onReducedMotionChange,
   onLocalizedNumeralsChange,
   onClose,
 }: SettingsViewProps) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
   const t = STRINGS[language];
 
@@ -77,7 +90,7 @@ export function SettingsView({
             type="button"
             onClick={onClose}
             className="text-mut hover:text-ink"
-            aria-label="Close"
+            aria-label={t.closeBtn}
           >
             <X className="h-5 w-5" />
           </button>
@@ -90,7 +103,7 @@ export function SettingsView({
               <Globe className="h-4 w-4 text-blue" />
               <span>{t.languageLabel}</span>
             </label>
-            <div className="seg bg-mist p-1">
+            <div className="seg bg-mist p-1 flex-wrap gap-1">
               {(['gu', 'hi', 'en', 'mr', 'ta', 'bn'] as LanguageCode[]).map((code) => {
                 const isSelected = language === code;
                 return (
@@ -99,6 +112,7 @@ export function SettingsView({
                     type="button"
                     onClick={() => onLanguageChange(code)}
                     className={isSelected ? 'on' : ''}
+                    style={{ minWidth: '30%', flex: '1 1 30%' }}
                   >
                     {LANGUAGE_LABELS[code].native}
                   </button>
@@ -131,9 +145,9 @@ export function SettingsView({
             <div className="seg bg-mist p-1">
               {(
                 [
-                  { key: 'normal', label: 'A (Normal)' },
-                  { key: 'large', label: 'A+ (Large)' },
-                  { key: 'xlarge', label: 'A++ (Extra)' },
+                  { key: 'normal', label: t.sizeNormalLabel },
+                  { key: 'large', label: t.sizeLargeLabel },
+                  { key: 'xlarge', label: t.sizeExtraLabel },
                 ] as const
               ).map((item) => (
                 <button
@@ -162,17 +176,16 @@ export function SettingsView({
           </label>
 
           <div>
-            <label htmlFor="speech-voice" className="block text-xs font-bold text-mut mb-2">Assistant voice</label>
+            <label htmlFor="speech-voice" className="block text-xs font-bold text-mut mb-2">{t.voiceVariantLabel}</label>
             <select id="speech-voice" value={voiceVariant} onChange={(event) => onVoiceVariantChange(event.target.value === 'alternate' ? 'alternate' : 'default')} className="w-full rounded-xl border border-line p-3 text-sm">
-              <option value="default">{({ en: 'Haley', gu: 'Bhavna', hi: 'Anjali', mr: 'Pooja', ta: 'Kavya', bn: 'Afsana' })[language]}</option>
-              <option value="alternate">{({ en: 'Meena', gu: 'Hetal', hi: 'Ajay', mr: 'Pratik', ta: 'Gokul', bn: 'Mamun' })[language]}</option>
+              <option value="default">{({ en: 'Haley', gu: 'Bhavna', hi: 'Anjali', mr: 'Pooja', ta: 'Kavya', bn: 'Afsana' })[language]} ({t.voiceDefaultLabel})</option>
+              <option value="alternate">{({ en: 'Meena', gu: 'Hetal', hi: 'Ajay', mr: 'Pratik', ta: 'Gokul', bn: 'Mamun' })[language]} ({t.voiceAlternateLabel})</option>
             </select>
-            <p className="mt-1 text-xs text-mut">Saved on this device. Browser fallback voices may sound different.</p>
           </div>
 
           {/* Speech Speed Toggle */}
           <label className="toggle">
-            <span className="font-medium">Detect spoken language automatically <span className="block text-xs text-mut">Uses Deepgram when available. Recording stops after a pause; you can also tap the microphone to stop.</span></span>
+            <span className="font-medium">{t.autoDetectLanguageLabel}</span>
             <input type="checkbox" checked={autoDetectLanguage} onChange={(event) => onAutoDetectLanguageChange(event.target.checked)} />
           </label>
 
@@ -197,6 +210,30 @@ export function SettingsView({
               </button>
             </div>
           </div>
+
+          {onCallPauseMsChange && (
+            <div>
+              <label className="block text-xs font-bold text-mut mb-2">
+                {t.voicePauseTitle}
+              </label>
+              <div className="seg bg-mist p-1">
+                <button
+                  type="button"
+                  onClick={() => onCallPauseMsChange(1800)}
+                  className={callPauseMs < 2300 ? 'on' : ''}
+                >
+                  {t.pauseNormal}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCallPauseMsChange(2800)}
+                  className={callPauseMs >= 2300 ? 'on' : ''}
+                >
+                  {t.pausePatient}
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Reduced Motion Toggle */}
           <label className="toggle">

@@ -6,7 +6,7 @@ export interface ToastProps {
   duration?: number;
 }
 
-export function Toast({ message, onClose, duration = 3200 }: ToastProps) {
+export function Toast({ message, onClose, duration = 4800 }: ToastProps) {
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => {
@@ -19,6 +19,7 @@ export function Toast({ message, onClose, duration = 3200 }: ToastProps) {
     <div
       role="status"
       aria-live="polite"
+      onClick={() => onClose?.()}
       className={`toast ${message ? 'show' : ''}`}
     >
       {message}

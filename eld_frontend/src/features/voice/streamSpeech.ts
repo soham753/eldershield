@@ -70,7 +70,13 @@ export async function streamSpeech(
       if (!started) { started = true; onStarted(); }
     }
     if (!started || trailing !== undefined) throw new Error('Invalid speech audio stream');
-    await lastFinished;
+    await Promise.race([
+      lastFinished,
+      new Promise<void>((resolve) => {
+        if (signal.aborted) { resolve(); return; }
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      }),
+    ]);
   } finally {
     signal.removeEventListener('abort', stop);
     stop();

@@ -45,3 +45,4 @@ class StreamChatRequest(BaseModel):
     save_history: bool = True
     user_time: str | None = Field(default=None, description="Client local system time e.g. 7:45 PM, Sat Nov 28")
     user_timezone: str | None = Field(default=None, description="Client IANA timezone e.g. Asia/Kolkata")
+    voice_call_mode: bool = False

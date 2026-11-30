@@ -48,6 +48,7 @@ export interface HomePageProps {
   primaryContact: TrustedContact | null;
   useLocalizedNumerals: boolean;
   speakingCardId: string | null;
+  storageAvailable?: boolean;
   onStartVoice: () => void;
   onOpenTextCheck: () => void;
   onOpenScreenshotCheck: () => void;
@@ -65,6 +66,7 @@ export function HomeDesktop({
   history,
   primaryContact,
   useLocalizedNumerals,
+  storageAvailable = true,
   onStartVoice,
   onOpenTextCheck,
   onGoToRoutine,
@@ -93,33 +95,41 @@ export function HomeDesktop({
   const [dailyRoutine, setDailyRoutine] = useState<DailyRoutineResponse | null>(null);
   const [wellnessStatus, setWellnessStatus] = useState<WellnessCheckInStatus | null>(null);
   const [nextAppt, setNextAppt] = useState<DoctorAppointment | null>(null);
+  const [routineError, setRoutineError] = useState('');
 
   useEffect(() => {
     fetchDailyRoutine().then(setDailyRoutine).catch(() => {});
     fetchCheckInStatus().then(setWellnessStatus).catch(() => {});
-    fetchAppointments().then((items) => {
-      if (items.length > 0) setNextAppt(items[0]);
+    fetchAppointments('default_elder', true).then((items) => {
+      setNextAppt(items.length > 0 ? items[0] : null);
     }).catch(() => {});
-  }, []);
+  }, [storageAvailable]);
 
   const handleSlotToggle = async (slot: MedicineSlot, medicineName: string, isTaken: boolean) => {
     if (isTaken || !dailyRoutine) return;
+    setRoutineError('');
     try {
       await logMedicineIntake({ slot, medicine_name: medicineName });
       setDailyRoutine(await fetchDailyRoutine());
     } catch {
-      window.alert('Could not save medicine intake. Please try again.');
+      setRoutineError(t.saveMedicineFailed);
     }
   };
 
   const handleHomeCheckIn = async () => {
-    await logWellnessCheckIn({ mood: 'happy', reported_physical: 'feeling well' });
-    setWellnessStatus({
-      checked_in_today: true,
-      last_checkin_time: new Date().toISOString(),
-      streak_days: (await fetchCheckInStatus()).streak_days,
-      status_message: 'Checked in today. No family notification was sent.',
-    });
+    setRoutineError('');
+    try {
+      await logWellnessCheckIn({ mood: 'happy', reported_physical: 'feeling well' });
+      const status = await fetchCheckInStatus();
+      setWellnessStatus({
+        checked_in_today: true,
+        last_checkin_time: new Date().toISOString(),
+        streak_days: status.streak_days,
+        status_message: t.wellnessCheckedIn,
+      });
+    } catch {
+      setRoutineError(t.checkInFailedError);
+    }
   };
 
   useEffect(() => {
@@ -255,7 +265,11 @@ export function HomeDesktop({
             <div>
               <h2 style={{ margin: 0, fontSize: '1.25rem' }}>{t.routineTitle}</h2>
               <p className="text-xs text-mut" style={{ margin: 0 }}>
-                {dailyRoutine?.completed_slots ?? 0} of {dailyRoutine?.total_slots ?? 0} taken today · {dailyRoutine?.adherence_percentage ?? 0}% adherence
+                {formatTemplate(t.takenOfLabel, {
+                  done: String(dailyRoutine?.completed_slots ?? 0),
+                  total: String(dailyRoutine?.total_slots ?? 0),
+                })}{' '}
+                · {dailyRoutine?.adherence_percentage ?? 0}% {t.routineAdherence}
               </p>
             </div>
           </div>
@@ -264,7 +278,7 @@ export function HomeDesktop({
             {wellnessStatus?.checked_in_today ? (
               <span className="tag t-low flex items-center gap-1.5 text-xs py-1 px-3">
                 <Check className="h-3.5 w-3.5 stroke-[3]" />
-                <span>Checked in today. No family notification sent.</span>
+                <span>{t.wellnessCheckedIn}</span>
               </span>
             ) : (
               <button
@@ -293,9 +307,22 @@ export function HomeDesktop({
         </div>
 
         {/* 4 Slots Grid */}
+        {routineError && (
+          <p role="alert" className="text-xs font-semibold text-bad mb-2">
+            {routineError}
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {dailyRoutine?.slots.map((s) => {
             const isTaken = s.is_taken;
+            const slotLabel =
+              s.slot === 'morning'
+                ? t.slotMorningShort
+                : s.slot === 'afternoon'
+                  ? t.slotAfternoonShort
+                  : s.slot === 'evening'
+                    ? t.slotEveningShort
+                    : t.slotNightShort;
             const slotIcon =
               s.slot === 'morning' ? (
                 <Sun className="h-4 w-4 text-amber" />
@@ -313,7 +340,7 @@ export function HomeDesktop({
                 type="button"
                 disabled={isTaken || s.medicines.length === 0}
                 onClick={() =>
-                  handleSlotToggle(s.slot, s.medicines[0] || 'Daily Medicine', isTaken)
+                  handleSlotToggle(s.slot, s.medicines[0] || t.medicationsLabel, isTaken)
                 }
                 className={`p-3 rounded-xl border text-left transition flex items-start justify-between gap-2 ${
                   isTaken
@@ -324,10 +351,10 @@ export function HomeDesktop({
                 <div>
                   <div className="flex items-center gap-1.5">
                     {slotIcon}
-                    <b className="text-xs text-ink capitalize">{s.slot}</b>
+                    <b className="text-xs text-ink">{slotLabel}</b>
                   </div>
                   <div className="text-xs text-mut line-clamp-1 mt-1 font-medium">
-                    {s.medicines[0] || 'No medicine scheduled'}
+                    {s.medicines[0] || t.noMedicineScheduled}
                   </div>
                 </div>
 
@@ -351,12 +378,9 @@ export function HomeDesktop({
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-blue" />
               <span>
-                <b>{t.nextClinicVisit}:</b> {nextAppt.doctor_name} ({nextAppt.clinic_or_hospital || 'Clinic'}) on{' '}
-                {new Date(nextAppt.appointment_time).toLocaleDateString([], {
-                  weekday: 'short',
-                  month: 'short',
-                  day: 'numeric',
-                })}
+                <b>{t.nextClinicVisit}:</b> {nextAppt.doctor_name}{' '}
+                {nextAppt.clinic_or_hospital ? `(${nextAppt.clinic_or_hospital})` : ''} ·{' '}
+                {formatLocalizedDate(nextAppt.appointment_time, language, useLocalizedNumerals)}
               </span>
             </div>
             {nextAppt.phone && (
@@ -423,8 +447,8 @@ export function HomeDesktop({
                   <div>
                     <small>
                       {item.input_mode === 'voice'
-                        ? 'Phone call'
-                        : 'Message / SMS'}
+                        ? t.activityTypeVoice
+                        : t.activityTypeText}
                     </small>
                     <q>
                       {item.transcript_preview.length > 90

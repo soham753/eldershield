@@ -16,6 +16,12 @@ class MedicineScheduleItem(BaseModel):
     is_active: bool = True
 
 
+class MedicineScheduleCreate(BaseModel):
+    elder_id: str = Field(default="default_elder", max_length=100)
+    name: str = Field(..., min_length=1, max_length=120)
+    slot: MedicineSlot
+
+
 class MedicineIntakeCreate(BaseModel):
     elder_id: str = Field(default="default_elder", max_length=100)
     medicine_name: str = Field(..., max_length=120)
@@ -37,6 +43,7 @@ class DailySlotStatus(BaseModel):
     slot: MedicineSlot
     label: str
     medicines: list[str]
+    taken_medicines: list[str] = Field(default_factory=list)
     is_taken: bool
     taken_at: datetime | None = None
 

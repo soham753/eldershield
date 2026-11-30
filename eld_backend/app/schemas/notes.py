@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class ElderNoteCreate(BaseModel):
+    elder_id: str = Field(default="default_elder", max_length=100)
     title: str = Field(..., min_length=1, max_length=150)
     content: str = Field(..., min_length=1, max_length=2000)
     category: Literal["medicine", "doctor", "reminder", "family", "general"] = "general"
@@ -26,6 +27,7 @@ class ElderNoteOut(BaseModel):
     reminder_at: datetime | None = None
     is_task: bool = False
     completed: bool = False
+    is_temporary: bool = False
 
 
 class ElderNoteUpdate(BaseModel):

@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AudioLines,
   FileText,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Phone,
+  PhoneCall,
+  PhoneOff,
   Plus,
   RotateCcw,
   Send,
+  Square,
   Trash2,
   Volume2,
   VolumeX,
@@ -15,7 +21,8 @@ import {
 import { GuardianCharacter } from '../components/character/GuardianCharacter';
 import { MarkdownView } from '../components/common/MarkdownView';
 import { useVoiceraVoice } from '../features/voice/useVoiceraVoice';
-import { cleanLocalizedText, STRINGS, translateIndicator } from '../i18n';
+import { useVoiceCallSession } from '../features/voice/useVoiceCallSession';
+import { cleanLocalizedText, LANGUAGE_LABELS, STRINGS, translateIndicator } from '../i18n';
 import {
   createNote,
   deleteNote,
@@ -36,6 +43,7 @@ export interface ConversationEntry {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  replyLanguage?: LanguageCode;
   isStreaming?: boolean;
   preparingSpeech?: boolean;
   preparingTranscription?: boolean;
@@ -56,9 +64,15 @@ export interface CheckPageProps {
   alertSent?: boolean;
   voiceAutoRead?: boolean;
   speechSpeed?: number;
+  callPauseMs?: number;
   autoDetectLanguage?: boolean;
+  isAiKeyMissing?: boolean;
+  isCloudVoiceKeyMissing?: boolean;
+  onShowToast?: (message: string) => void;
   initialPrompt?: string | null;
   onConsumeInitialPrompt?: () => void;
+  autoStartCall?: boolean;
+  onConsumeStartCall?: () => void;
   onAnalyzeText?: (text: string) => Promise<void>;
   onStartVoice?: () => void;
   onOpenScreenshotCheck?: () => void;
@@ -69,6 +83,10 @@ export interface CheckPageProps {
   onOpenEmergencyModal?: () => void;
   onNavigateToChat?: () => void;
 }
+
+const WAVE_BAR_WEIGHTS = [
+  0.42, 0.68, 0.95, 0.62, 1, 0.78, 0.52, 0.88, 0.7, 1, 0.6, 0.84, 0.48, 0.74, 0.4,
+];
 
 const TRANSCRIPT_I18N: Record<
   LanguageCode,
@@ -84,85 +102,295 @@ const TRANSCRIPT_I18N: Record<
     tapToSpeak: string;
     tapToStop: string;
     liveUserPrefix: string;
+    ready: string;
+    transcribing: string;
+    voiceOn: string;
+    voiceMuted: string;
+    resetBtn: string;
+    clearBtn: string;
+    conversationBadge: string;
+    listeningBadge: string;
+    speakHint: string;
+    listeningHint: string;
+    speakingHint: string;
+    stopSpeakingBtn: string;
+    voiceModeBadge: string;
+    assistantName: string;
+    aiSavedBadge: string;
+    patTip: string;
+    startCall: string;
+    endCall: string;
+    inCallBadge: string;
+    autoSendIn: string;
+    tapToInterrupt: string;
+    tapToSendNow: string;
+    callPausedTitle: string;
+    callPausedHint: string;
+    micMutedLabel: string;
+    muteMicBtn: string;
+    unmuteMicBtn: string;
+    callStandbyBtn: string;
+    fullScreen: string;
+    exitFullScreen: string;
   }
 > = {
   en: {
     title: 'Live Transcript',
     subtitle: 'Realtime speech & assistant responses',
     empty: 'No conversation yet',
-    emptySub: 'Tap the microphone or type on the left. Your live speech and Kavach’s responses will appear here.',
-    listening: 'Listening to you... Speak in your language',
+    emptySub: 'Start a voice call or type on the left. Your live speech and Kavach’s responses will appear here.',
+    listening: 'Listening to you... Speak naturally',
     speaking: 'Kavach is speaking...',
     thinking: 'Kavach is thinking...',
-    speakPrompt: 'Tap microphone to speak or type a message below',
-    tapToSpeak: 'Tap to Speak',
-    tapToStop: 'Tap to Stop',
+    speakPrompt: 'Tap to start a continuous voice call with Kavach',
+    tapToSpeak: 'Start Voice Call',
+    tapToStop: 'Send Now',
     liveUserPrefix: 'You (speaking live):',
+    ready: 'Ready for call',
+    transcribing: 'Transcribing…',
+    voiceOn: 'Voice On',
+    voiceMuted: 'Muted',
+    resetBtn: 'Reset',
+    clearBtn: 'Clear',
+    conversationBadge: 'Voice Chat',
+    listeningBadge: 'Listening',
+    speakHint: 'Just like a phone call — pauses send automatically, and Kavach listens again after replying.',
+    listeningHint: 'Speak freely. Pausing briefly sends your message automatically.',
+    speakingHint: 'Kavach is speaking. After replying, the microphone turns back on for you.',
+    stopSpeakingBtn: 'Stop voice',
+    voiceModeBadge: 'Voice Call Assistant',
+    assistantName: 'Kavach',
+    aiSavedBadge: 'AI Saved',
+    patTip: 'Tap Kavach to say hello',
+    startCall: 'Start Voice Call',
+    endCall: 'End Call',
+    inCallBadge: 'In Call',
+    autoSendIn: 'Auto-sending in {n}s…',
+    tapToInterrupt: 'Tap mic to interrupt & speak',
+    tapToSendNow: 'Tap mic to send now',
+    callPausedTitle: 'Microphone paused — ready when you are',
+    callPausedHint: 'No speech detected. Tap the microphone to keep talking, or press End Call.',
+    micMutedLabel: 'Microphone Muted',
+    muteMicBtn: 'Mute Mic',
+    unmuteMicBtn: 'Unmute Mic',
+    callStandbyBtn: 'Resume Talking',
+    fullScreen: 'Full Screen',
+    exitFullScreen: 'Exit Full Screen',
   },
   gu: {
     title: 'લાઈવ ટ્રાન્સક્રિપ્ટ',
     subtitle: 'રીઅલ-ટાઇમ વાતચીત અને જવાબો',
     empty: 'હજુ સુધી કોઈ વાતચીત નથી',
-    emptySub: 'ડાબી બાજુ માઇક્રોફોન પર ટેપ કરો અથવા ટાઈપ કરો. તમારી બોલેલી વાતચીત અને કવચના જવાબો અહીં લખાશે.',
-    listening: 'હું સાંભળી રહ્યો છું... તમારી ભાષામાં બોલો',
+    emptySub: 'ડાબી બાજુ વોઇસ કૉલ શરૂ કરો અથવા ટાઈપ કરો. તમારી બોલેલી વાતચીત અને કવચના જવાબો અહીં લખાશે.',
+    listening: 'હું સાંભળી રહ્યો છું... સહજ રીતે બોલો',
     speaking: 'કવચ બોલી રહ્યું છે...',
     thinking: 'કવચ વિચારી રહ્યું છે...',
-    speakPrompt: 'કવચ સાથે વાત કરવા માઇક્રોફોન પર ટેપ કરો અથવા નીચે લખો',
-    tapToSpeak: 'બોલવા માટે ટેપ કરો',
-    tapToStop: 'બોલવાનું બંધ કરો',
+    speakPrompt: 'કવચ સાથે ફોન કૉલની જેમ વાત શરૂ કરવા ટેપ કરો',
+    tapToSpeak: 'વોઇસ કૉલ શરૂ કરો',
+    tapToStop: 'હમણાં મોકલો',
     liveUserPrefix: 'તમે (લાઈવ બોલી રહ્યા છો):',
+    ready: 'કૉલ માટે તૈયાર',
+    transcribing: 'તમારું બોલેલું સમજાઈ રહ્યું છે…',
+    voiceOn: 'અવાજ ચાલુ',
+    voiceMuted: 'મ્યૂટ',
+    resetBtn: 'નવી વાતચીત',
+    clearBtn: 'સાફ કરો',
+    conversationBadge: 'વોઇસ વાતચીત',
+    listeningBadge: 'સાંભળી રહ્યું છે',
+    speakHint: 'બિલકુલ ફોન કૉલ જેવું — બોલીને અટકતાં જ સંદેશ આપમેળે જશે અને જવાબ પછી ફરીથી સાંભળવાનું શરૂ થશે.',
+    listeningHint: 'સહજ રીતે બોલો. થોડો વિરામ લેતાં જ સંદેશ આપમેળે મોકલાઈ જશે.',
+    speakingHint: 'કવચ જવાબ આપી રહ્યું છે. જવાબ પૂર્ણ થતાં જ માઇક આપમેળે ફરી ચાલુ થશે.',
+    stopSpeakingBtn: 'અવાજ રોકો',
+    voiceModeBadge: 'વોઇસ કૉલ સાથી',
+    assistantName: 'કવચ',
+    aiSavedBadge: 'AI એ સાચવ્યું',
+    patTip: 'કવચને થપથપાવો',
+    startCall: 'વોઇસ કૉલ શરૂ કરો',
+    endCall: 'કૉલ પૂરો કરો',
+    inCallBadge: 'કૉલ ચાલુ છે',
+    autoSendIn: '{n} સેકન્ડમાં આપમેળે મોકલાશે…',
+    tapToInterrupt: 'વચ્ચે બોલવા માઇક પર ટેપ કરો',
+    tapToSendNow: 'હમણાં જ મોકલવા ટેપ કરો',
+    callPausedTitle: 'માઇક વિરામ પર છે — તમે તૈયાર હો ત્યારે ટેપ કરો',
+    callPausedHint: 'કોઈ અવાજ સંભળાયો નથી. આગળ વાત કરવા માઇક પર ટેપ કરો અથવા કૉલ પૂરો કરો.',
+    micMutedLabel: 'માઇક્રોફોન મ્યૂટ છે',
+    muteMicBtn: 'માઇક મ્યૂટ કરો',
+    unmuteMicBtn: 'માઇક ચાલુ કરો',
+    callStandbyBtn: 'ફરી બોલવાનું શરૂ કરો',
+    fullScreen: 'ફુલ સ્ક્રીન',
+    exitFullScreen: 'નાનું કરો',
   },
   hi: {
     title: 'लाइव बातचीत ट्रांसक्रिप्ट',
     subtitle: 'रियल-टाइम बातचीत और जवाब',
     empty: 'अभी तक कोई बातचीत नहीं हुई',
-    emptySub: 'बाईं ओर माइक पर टैप करें या टाइप करें। आपकी आवाज़ और कवच के उत्तर यहाँ दिखेंगे।',
-    listening: 'मैं सुन रहा हूँ... अपनी भाषा में बोलें',
+    emptySub: 'बाईं ओर वॉइस कॉल शुरू करें या टाइप करें। आपकी आवाज़ और कवच के उत्तर यहाँ दिखेंगे।',
+    listening: 'मैं सुन रहा हूँ... आराम से बोलें',
     speaking: 'कवच बोल रहा है...',
     thinking: 'कवच सोच रहा है...',
-    speakPrompt: 'कवच से बात करने के लिए माइक दबाएँ या नीचे लिखें',
-    tapToSpeak: 'बोलने के लिए टैप करें',
-    tapToStop: 'बोलना समाप्त करें',
+    speakPrompt: 'कवच से फ़ोन कॉल की तरह बात शुरू करने के लिए टैप करें',
+    tapToSpeak: 'वॉइस कॉल शुरू करें',
+    tapToStop: 'अभी भेजें',
     liveUserPrefix: 'आप (लाइव बोल रहे हैं):',
+    ready: 'कॉल के लिए तैयार',
+    transcribing: 'आपकी बात लिखी जा रही है…',
+    voiceOn: 'आवाज़ चालू',
+    voiceMuted: 'म्यूट',
+    resetBtn: 'नई बातचीत',
+    clearBtn: 'साफ़ करें',
+    conversationBadge: 'वॉइस बातचीत',
+    listeningBadge: 'सुन रहा है',
+    speakHint: 'बिल्कुल फ़ोन कॉल जैसा — रुकते ही संदेश अपने-आप जाएगा और जवाब के बाद माइक फिर से चालू होगा।',
+    listeningHint: 'बोलते रहें। रुकने पर आपका संदेश अपने-आप चला जाएगा।',
+    speakingHint: 'कवच बोल रहा है। उत्तर पूरा होते ही माइक अपने-आप फिर शुरू होगा।',
+    stopSpeakingBtn: 'आवाज़ रोकें',
+    voiceModeBadge: 'वॉइस कॉल साथी',
+    assistantName: 'कवच',
+    aiSavedBadge: 'AI ने सहेजा',
+    patTip: 'कवच को थपथपाएँ',
+    startCall: 'वॉइस कॉल शुरू करें',
+    endCall: 'कॉल समाप्त करें',
+    inCallBadge: 'कॉल चालू है',
+    autoSendIn: '{n} सेकंड में स्वतः भेजा जाएगा…',
+    tapToInterrupt: 'बोलने के लिए माइक टैप करें',
+    tapToSendNow: 'तुरंत भेजने के लिए टैप करें',
+    callPausedTitle: 'माइक रुका हुआ है — तैयार होने पर टैप करें',
+    callPausedHint: 'कोई आवाज़ नहीं सुनाई दी। बात जारी रखने के लिए माइक दबाएँ या कॉल समाप्त करें।',
+    micMutedLabel: 'माइक म्यूट है',
+    muteMicBtn: 'माइक म्यूट करें',
+    unmuteMicBtn: 'माइक चालू करें',
+    callStandbyBtn: 'फिर से बोलें',
+    fullScreen: 'फ़ुल स्क्रीन',
+    exitFullScreen: 'सामान्य आकार',
   },
   mr: {
     title: 'थेट संभाषण ट्रान्सक्रिप्ट',
     subtitle: 'रिअल-टाइम संभाषण आणि उत्तरे',
     empty: 'अद्याप कोणतेही संभाषण नाही',
-    emptySub: 'डावीकडे माइकवर टॅप करा किंवा टाइप करा. तुमचे बोलणे आणि कवचचे उत्तर येथे दिसेल.',
-    listening: 'मी ऐकत आहे... तुमच्या भाषेत बोला',
+    emptySub: 'डावीकडे व्हॉइस कॉल सुरू करा किंवा टाइप करा. तुमचे बोलणे आणि कवचचे उत्तर येथे दिसेल.',
+    listening: 'मी ऐकत आहे... सहज बोला',
     speaking: 'कवच बोलत आहे...',
     thinking: 'कवच विचार करत आहे...',
-    speakPrompt: 'कवचशी बोलण्यासाठी माइक दाबा किंवा खाली टाइप करा',
-    tapToSpeak: 'बोलण्यासाठी टॅप करा',
-    tapToStop: 'बोलणे थांबवा',
+    speakPrompt: 'कवचशी फोन कॉलप्रमाणे बोलण्यासाठी टॅप करा',
+    tapToSpeak: 'व्हॉइस कॉल सुरू करा',
+    tapToStop: 'आता पाठवा',
     liveUserPrefix: 'तुम्ही (लाइव्ह बोलत आहात):',
+    ready: 'कॉलसाठी तयार',
+    transcribing: 'तुमचे बोलणे लिहिले जात आहे…',
+    voiceOn: 'आवाज चालू',
+    voiceMuted: 'म्यूट',
+    resetBtn: 'नवीन संभाषण',
+    clearBtn: 'साफ करा',
+    conversationBadge: 'व्हॉइस संभाषण',
+    listeningBadge: 'ऐकत आहे',
+    speakHint: 'अगदी फोन कॉलसारखे — थांबल्यावर संदेश आपोआप जाईल आणि उत्तरानंतर माइक पुन्हा सुरू होईल.',
+    listeningHint: 'सहज बोला. थोडे थांबल्यावर तुमचा संदेश आपोआप पाठवला जाईल.',
+    speakingHint: 'कवच उत्तर देत आहे. बोलणे पूर्ण झाल्यावर माइक आपोआप पुन्हा चालू होईल.',
+    stopSpeakingBtn: 'आवाज थांबवा',
+    voiceModeBadge: 'व्हॉइस कॉल साथी',
+    assistantName: 'कवच',
+    aiSavedBadge: 'AI ने जतन केले',
+    patTip: 'कवचला थोपटा',
+    startCall: 'व्हॉइस कॉल सुरू करा',
+    endCall: 'कॉल बंद करा',
+    inCallBadge: 'कॉल सुरू आहे',
+    autoSendIn: '{n} सेकंदात आपोआप पाठवले जाईल…',
+    tapToInterrupt: 'मध्ये बोलण्यासाठी माइक दाबा',
+    tapToSendNow: 'लगेच पाठवण्यासाठी टॅप करा',
+    callPausedTitle: 'माइक विरामवर आहे — तयार असाल तेव्हा टॅप करा',
+    callPausedHint: 'आवाज ऐकू आला नाही. पुन्हा बोलण्यासाठी माइक दाबा किंवा कॉल बंद करा.',
+    micMutedLabel: 'माइक म्यूट आहे',
+    muteMicBtn: 'माइक म्यूट करा',
+    unmuteMicBtn: 'माइक सुरू करा',
+    callStandbyBtn: 'पुन्हा बोलणे सुरू करा',
+    fullScreen: 'पूर्ण स्क्रीन',
+    exitFullScreen: 'सामान्य दृश्य',
   },
   ta: {
     title: 'நேரலை டிரான்ஸ்கிரிப்ட்',
     subtitle: 'நிகழ்நேர பேச்சு மற்றும் பதில்கள்',
     empty: 'இன்னும் உரையாடல் இல்லை',
-    emptySub: 'இடதுபுறத்தில் மைக்கை தட்டவும் அல்லது தட்டச்சு செய்யவும். உங்கள் பேச்சும் கவசத்தின் பதில்களும் இங்கே தோன்றும்.',
-    listening: 'நான் கேட்கிறேன்... உங்கள் மொழியில் பேசுங்கள்',
+    emptySub: 'இடதுபுறத்தில் குரல் அழைப்பைத் தொடங்கவும் அல்லது தட்டச்சு செய்யவும். உங்கள் பேச்சும் கவசத்தின் பதில்களும் இங்கே தோன்றும்.',
+    listening: 'நான் கேட்கிறேன்... இயல்பாகப் பேசுங்கள்',
     speaking: 'கவசம் பேசுகிறது...',
     thinking: 'கவசம் சிந்திக்கிறது...',
-    speakPrompt: 'கவசத்துடன் பேச மைக்கை அழுத்தவும் அல்லது தட்டச்சு செய்யவும்',
-    tapToSpeak: 'பேச தட்டவும்',
-    tapToStop: 'பேசுவதை நிறுத்தவும்',
+    speakPrompt: 'கவசத்துடன் தொலைபேசி அழைப்பு போலப் பேசத் தட்டவும்',
+    tapToSpeak: 'குரல் அழைப்பைத் தொடங்கு',
+    tapToStop: 'இப்போதே அனுப்பு',
     liveUserPrefix: 'நீங்கள் (பேசுகிறீர்கள்):',
+    ready: 'அழைப்புக்குத் தயார்',
+    transcribing: 'உங்கள் பேச்சு எழுதப்படுகிறது…',
+    voiceOn: 'குரல் இயக்கத்தில்',
+    voiceMuted: 'அமைதி',
+    resetBtn: 'மீட்டமை',
+    clearBtn: 'அழி',
+    conversationBadge: 'குரல் உரையாடல்',
+    listeningBadge: 'கேட்கிறது',
+    speakHint: 'தொலைபேசி அழைப்பு போல — நிறுத்தியவுடன் செய்தி தானாக அனுப்பப்படும், பதிலுக்குப் பின் மைக் மீண்டும் திறக்கும்.',
+    listeningHint: 'இயல்பாகப் பேசுங்கள். சற்று நிறுத்தினால் செய்தி தானாகவே அனுப்பப்படும்.',
+    speakingHint: 'கவசம் பதில் அளிக்கிறது. பதில் முடிந்ததும் மைக் தானாகத் தொடங்கும்.',
+    stopSpeakingBtn: 'குரலை நிறுத்து',
+    voiceModeBadge: 'குரல் அழைப்பு துணை',
+    assistantName: 'கவசம்',
+    aiSavedBadge: 'AI சேமித்தது',
+    patTip: 'கவசத்தைத் தட்டவும்',
+    startCall: 'குரல் அழைப்பைத் தொடங்கு',
+    endCall: 'அழைப்பை முடி',
+    inCallBadge: 'அழைப்பில்',
+    autoSendIn: '{n} வினாடியில் அனுப்பப்படும்…',
+    tapToInterrupt: 'இடையிட்டு பேச மைக்கைத் தட்டவும்',
+    tapToSendNow: 'உடனே அனுப்பத் தட்டவும்',
+    callPausedTitle: 'மைக் இடைநிறுத்தப்பட்டது — பேசத் தயாரானதும் தட்டவும்',
+    callPausedHint: 'பேச்சு எதுவும் கேட்கவில்லை. தொடர மைக்கைத் தட்டவும் அல்லது அழைப்பை முடிக்கவும்.',
+    micMutedLabel: 'மைக் அமைதியில் உள்ளது',
+    muteMicBtn: 'மைக்கை அணை',
+    unmuteMicBtn: 'மைக்கை இயக்கு',
+    callStandbyBtn: 'மீண்டும் பேசு',
+    fullScreen: 'முழுத்திரை',
+    exitFullScreen: 'வெளியேறு',
   },
   bn: {
     title: 'লাইভ ট্রান্সক্রিপ্ট',
     subtitle: 'রিয়েল-টাইম কথা ও কবচের উত্তর',
     empty: 'এখনও কোনো কথোপকথন নেই',
-    emptySub: 'বাম দিকে মাইকে চাপ দিন বা টাইপ করুন। আপনার কথা ও কবচের উত্তর এখানে সরাসরি আসবে।',
-    listening: 'আমি শুনছি... আপনার ভাষায় বলুন',
+    emptySub: 'বাম দিকে ভয়েস কল শুরু করুন বা টাইপ করুন। আপনার কথা ও কবচের উত্তর এখানে সরাসরি আসবে।',
+    listening: 'আমি শুনছি... স্বাভাবিকভাবে বলুন',
     speaking: 'কবচ বলছে...',
     thinking: 'কবচ ভাবছে...',
-    speakPrompt: 'কবচের সাথে কথা বলতে মাইকে ট্যাপ করুন বা নিচে লিখুন',
-    tapToSpeak: 'কথা বলতে ট্যাপ করুন',
-    tapToStop: 'কথা শেষ করুন',
+    speakPrompt: 'কবচের সাথে ফোন কলের মতো কথা শুরু করতে ট্যাপ করুন',
+    tapToSpeak: 'ভয়েস কল শুরু করুন',
+    tapToStop: 'এখনই পাঠান',
     liveUserPrefix: 'আপনি (লাইভ বলছেন):',
+    ready: 'কলের জন্য প্রস্তুত',
+    transcribing: 'আপনার কথা লেখা হচ্ছে…',
+    voiceOn: 'কণ্ঠস্বর চালু',
+    voiceMuted: 'মিউট',
+    resetBtn: 'নতুন করে শুরু',
+    clearBtn: 'মুছুন',
+    conversationBadge: 'ভয়েস কথা',
+    listeningBadge: 'শুনছে',
+    speakHint: 'ফোন কলের মতো — কথা থামালেই বার্তা স্বয়ংক্রিয়ভাবে যাবে এবং উত্তরের পর মাইক আবার চালু হবে।',
+    listeningHint: 'স্বাভাবিকভাবে বলুন। একটু থামলেই আপনার কথা স্বয়ংক্রিয়ভাবে পাঠানো হবে।',
+    speakingHint: 'কবচ উত্তর দিচ্ছে। কথা শেষ হলেই মাইক আবার চালু হয়ে যাবে।',
+    stopSpeakingBtn: 'কথা থামান',
+    voiceModeBadge: 'ভয়েস কল সাথী',
+    assistantName: 'কবচ',
+    aiSavedBadge: 'AI সংরক্ষিত',
+    patTip: 'কবচকে আলতো ছুঁয়ে দিন',
+    startCall: 'ভয়েস কল শুরু করুন',
+    endCall: 'কল শেষ করুন',
+    inCallBadge: 'কল চলছে',
+    autoSendIn: '{n} সেকেন্ডে পাঠানো হচ্ছে…',
+    tapToInterrupt: 'মাঝে কথা বলতে মাইকে ট্যাপ করুন',
+    tapToSendNow: 'এখনই পাঠাতে ট্যাপ করুন',
+    callPausedTitle: 'মাইক বিরতিতে আছে — প্রস্তুত হলে ট্যাপ করুন',
+    callPausedHint: 'কোনো কথা শোনা যায়নি। কথা চালিয়ে যেতে মাইকে ট্যাপ করুন অথবা কল শেষ করুন।',
+    micMutedLabel: 'মাইক মিউট করা',
+    muteMicBtn: 'মাইক মিউট',
+    unmuteMicBtn: 'মাইক চালু',
+    callStandbyBtn: 'আবার কথা বলুন',
+    fullScreen: 'পূর্ণ স্ক্রিন',
+    exitFullScreen: 'সাধারণ আকার',
   },
 };
 
@@ -472,14 +700,26 @@ function KavachAvatar({
   );
 }
 
+function formatCallDuration(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function CheckPage({
   language,
   elderName = '',
   voiceAutoRead = true,
   speechSpeed = 0.85,
+  callPauseMs = 1800,
   autoDetectLanguage = true,
+  isAiKeyMissing = false,
+  isCloudVoiceKeyMissing = false,
+  onShowToast,
   initialPrompt,
   onConsumeInitialPrompt,
+  autoStartCall = false,
+  onConsumeStartCall,
 }: CheckPageProps) {
   const t = STRINGS[language];
   const tr = TRANSCRIPT_I18N[language] || TRANSCRIPT_I18N.en;
@@ -502,19 +742,42 @@ export function CheckPage({
       setNotes(data);
       setNoteError('');
     } catch {
-      setNoteError('Could not load notes. Check the backend connection and try again.');
+      setNoteError(t.notesLoadFailed);
     }
-  }, []);
+  }, [t.notesLoadFailed]);
 
   useEffect(() => {
     loadNotes();
   }, [loadNotes]);
 
+  useEffect(() => {
+    if (!showNotesModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNotesModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showNotesModal]);
+
   const chatFeedRef = useRef<HTMLDivElement | null>(null);
   const sendMessageRef = useRef<(text: string, pendingId?: string, detectedLanguage?: LanguageCode) => void>(() => {});
   const pendingVoiceIdRef = useRef<string | null>(null);
   const voiceOutputRef = useRef(isVoiceOutputOn);
+  const mountedRef = useRef(true);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const speechStartCbRef = useRef<() => void>(() => {});
+  const idleTimeoutCbRef = useRef<() => void>(() => {});
+  const emptySpeechCbRef = useRef<(reason: 'no_speech' | 'network') => void>(() => {});
+  const inCallRef = useRef(false);
+  const onShowToastRef = useRef(onShowToast);
+  const isAiKeyMissingRef = useRef(isAiKeyMissing);
+  const toastAiKeyNotSetRef = useRef(t.toastAiKeyNotSet);
+  const lastUnavailableToastRef = useRef(false);
+  onShowToastRef.current = onShowToast;
+  isAiKeyMissingRef.current = isAiKeyMissing;
+  toastAiKeyNotSetRef.current = t.toastAiKeyNotSet;
   useEffect(() => { voiceOutputRef.current = isVoiceOutputOn; }, [isVoiceOutputOn]);
+  useEffect(() => { setIsVoiceOutputOn(voiceAutoRead); }, [voiceAutoRead]);
 
   // Scroll ONLY the inner chat feed, never scrolling the browser window
   useEffect(() => {
@@ -533,9 +796,10 @@ export function CheckPage({
     retryPlayback,
     liveTranscript,
     audioLevel,
+    silenceSecondsRemaining,
     voiceError,
     clearVoiceError,
-    toggleListening,
+    startListening,
     stopListening,
     speakText,
     stopSpeaking,
@@ -545,7 +809,12 @@ export function CheckPage({
     voiceEnabled: isVoiceOutputOn,
     isThinking,
     speechRate: speechSpeed,
+    silenceTimeoutMs: callPauseMs,
+    idleListenTimeoutMs: 18000,
     autoDetectLanguage,
+    onSpeechStart: () => speechStartCbRef.current(),
+    onIdleTimeout: () => idleTimeoutCbRef.current(),
+    onNoSpeech: (reason) => emptySpeechCbRef.current(reason),
     onPreparingTranscript: (transcript) => {
       if (pendingVoiceIdRef.current) return;
       const id = `voice-${Date.now()}`;
@@ -565,6 +834,65 @@ export function CheckPage({
     },
   });
 
+  const abortInFlight = useCallback(() => {
+    streamAbortRef.current?.abort();
+  }, []);
+
+  const {
+    inCall,
+    callPaused,
+    isCallMuted,
+    callDurationSec,
+    startCall,
+    endCall,
+    toggleCallMute,
+    markTurnDispatched,
+    notifySpeechStarted,
+    handleIdleTimeout,
+    handleEmptySpeech,
+    handlePrimaryCallAction,
+  } = useVoiceCallSession({
+    isSupported,
+    isListening,
+    isTranscribing,
+    isResponding,
+    isThinking,
+    speechStatus,
+    voiceEnabled: isVoiceOutputOn,
+    onStartListening: startListening,
+    onStopListening: stopListening,
+    onStopSpeaking: stopSpeaking,
+    onAbortInFlight: abortInFlight,
+    onClearVoiceError: clearVoiceError,
+  });
+
+  inCallRef.current = inCall;
+  speechStartCbRef.current = notifySpeechStarted;
+
+  useEffect(() => {
+    const unavailableWithoutCloudKey = speechStatus === 'unavailable' && isCloudVoiceKeyMissing;
+    if (unavailableWithoutCloudKey && !lastUnavailableToastRef.current) {
+      lastUnavailableToastRef.current = true;
+      onShowToastRef.current?.(t.toastCloudVoiceKeyNotSet);
+    } else if (!unavailableWithoutCloudKey) {
+      lastUnavailableToastRef.current = false;
+    }
+  }, [speechStatus, isCloudVoiceKeyMissing, t.toastCloudVoiceKeyNotSet]);
+  idleTimeoutCbRef.current = handleIdleTimeout;
+  emptySpeechCbRef.current = handleEmptySpeech;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      streamAbortRef.current?.abort();
+      stopSpeaking();
+    };
+  }, [stopSpeaking]);
+
+  const markTurnDispatchedRef = useRef(markTurnDispatched);
+  markTurnDispatchedRef.current = markTurnDispatched;
+
   const handleSend = useCallback(
     async (textToSend: string, pendingId?: string, detectedLanguage?: LanguageCode) => {
       const trimmed = textToSend.trim();
@@ -572,6 +900,10 @@ export function CheckPage({
       const replyLanguage = detectedLanguage || language;
 
       stopSpeaking();
+      streamAbortRef.current?.abort();
+      const requestAbort = new AbortController();
+      streamAbortRef.current = requestAbort;
+
       const userEntry: ConversationEntry = {
         id: pendingId || `u-${Date.now()}`,
         role: 'user',
@@ -582,6 +914,7 @@ export function CheckPage({
         id: aiId,
         role: 'assistant',
         content: '',
+        replyLanguage,
         isStreaming: true,
       };
 
@@ -593,18 +926,21 @@ export function CheckPage({
       });
       setInput('');
       setIsThinking(true);
+      markTurnDispatchedRef.current();
 
       let latestText = '';
       let speechStarted = false;
       let responseRevealed = false;
       let responseComplete = false;
       const revealResponse = () => {
+        if (!mountedRef.current || requestAbort.signal.aborted) return;
         responseRevealed = true;
         setEntries((prev) => prev.map((entry) => entry.id === aiId
-          ? { ...entry, content: latestText, isStreaming: false, preparingSpeech: false }
+          ? { ...entry, content: latestText, replyLanguage, isStreaming: false, preparingSpeech: false }
           : entry));
       };
       const prepareSpeech = () => {
+        if (!mountedRef.current || requestAbort.signal.aborted) return;
         if (speechStarted || !latestText) return;
         if (!voiceOutputRef.current) { revealResponse(); return; }
         speechStarted = true;
@@ -614,8 +950,7 @@ export function CheckPage({
         speakText(cleanLocalizedText(latestText, replyLanguage), replyLanguage, revealResponse);
       };
       const now = new Date();
-      const localTimeStr =
-        now.toString();
+      const localTimeStr = now.toString();
       const localTz =
         typeof Intl !== 'undefined'
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -628,8 +963,9 @@ export function CheckPage({
           chatId,
           trimmed.slice(0, 30),
           {
-            onChatId: (newId) => setChatId(newId),
+            onChatId: (newId) => { if (mountedRef.current) setChatId(newId); },
             onToken: (fullText) => {
+              if (!mountedRef.current || requestAbort.signal.aborted) return;
               latestText = fullText;
               if (!voiceOutputRef.current || responseRevealed) {
                 setEntries((prev) => prev.map((e) => e.id === aiId
@@ -641,12 +977,17 @@ export function CheckPage({
               }
             },
             onMeta: (meta) => {
+              if (!mountedRef.current || requestAbort.signal.aborted) return;
               responseComplete = true;
+              if ((!meta.providers_used || meta.providers_used.length === 0) && isAiKeyMissingRef.current) {
+                onShowToastRef.current?.(toastAiKeyNotSetRef.current);
+              }
               setEntries((prev) =>
                 prev.map((e) =>
                   e.id === aiId
                     ? {
                         ...e,
+                        replyLanguage,
                         risk_level: meta.risk_level,
                         category: meta.category,
                         indicators: meta.indicators,
@@ -662,14 +1003,18 @@ export function CheckPage({
             },
           },
           localTimeStr,
-          localTz
+          localTz,
+          requestAbort.signal,
+          inCallRef.current
         );
 
+        if (!mountedRef.current || requestAbort.signal.aborted) return;
         loadNotes();
 
         if (!speechStarted) prepareSpeech();
         if (!latestText) revealResponse();
       } catch (err) {
+        if (requestAbort.signal.aborted || !mountedRef.current) return;
         if (speechStarted) stopSpeaking();
         const errorMsg = err instanceof Error ? err.message : 'Server error';
         setEntries((prev) =>
@@ -684,10 +1029,10 @@ export function CheckPage({
           )
         );
       } finally {
-        setIsThinking(false);
+        if (mountedRef.current) setIsThinking(false);
       }
     },
-    [chatId, isThinking, isVoiceOutputOn, language, speakText, stopSpeaking]
+    [chatId, isThinking, language, loadNotes, speakText, stopSpeaking]
   );
 
   useEffect(() => {
@@ -701,13 +1046,25 @@ export function CheckPage({
     }
   }, [initialPrompt, handleSend, onConsumeInitialPrompt]);
 
-  const handleMicToggle = () => {
-    if (isListening) {
-      stopListening(true);
-    } else {
-      clearVoiceError();
-      toggleListening();
+  const startCallRef = useRef(startCall);
+  startCallRef.current = startCall;
+  useEffect(() => {
+    if (!autoStartCall) return;
+    if (isSupported && !inCall) {
+      onConsumeStartCall?.();
+      startCallRef.current();
+      return;
     }
+    const clearTimer = window.setTimeout(() => onConsumeStartCall?.(), 2500);
+    return () => window.clearTimeout(clearTimer);
+  }, [autoStartCall, isSupported, inCall, onConsumeStartCall]);
+
+  const handleMicToggle = () => {
+    if (!isSupported) {
+      onShowToastRef.current?.(isCloudVoiceKeyMissing ? t.toastCloudVoiceKeyNotSet : t.toastFeatureNeedsKey);
+      return;
+    }
+    handlePrimaryCallAction();
   };
 
   const handlePaste = async () => {
@@ -734,7 +1091,7 @@ export function CheckPage({
       setNewNoteTitle('');
       setNewNoteContent('');
     } catch {
-      setNoteError('Could not save this note. Your text is still here; please try again.');
+      setNoteError(t.saveNoteFailed);
     } finally {
       setIsSavingNote(false);
     }
@@ -746,9 +1103,58 @@ export function CheckPage({
       setNotes((prev) => prev.filter((n) => n.note_id !== id));
       setNoteError('');
     } catch {
-      setNoteError('Could not delete this note. Please try again.');
+      setNoteError(t.notesDeleteFailed);
     }
   };
+
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const prevInCallRef = useRef(false);
+
+  useEffect(() => {
+    if (inCall && !prevInCallRef.current) {
+      setIsFullScreen(true);
+    } else if (!inCall && prevInCallRef.current) {
+      setIsFullScreen(false);
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    }
+    prevInCallRef.current = inCall;
+  }, [inCall]);
+
+  useEffect(() => {
+    if (!isFullScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !showNotesModal) {
+        setIsFullScreen(false);
+      }
+    };
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && !inCallRef.current) {
+        setIsFullScreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [isFullScreen, showNotesModal]);
+
+  const toggleFullScreen = useCallback(() => {
+    setIsFullScreen((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        if (next && !document.fullscreenElement) {
+          void document.documentElement.requestFullscreen?.().catch(() => {});
+        } else if (!next && document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const lastAssistant = [...entries].reverse().find((e) => e.role === 'assistant');
   const guardianState: GuardianExpression = isListening
@@ -767,17 +1173,18 @@ export function CheckPage({
 
   return (
     <>
+      <div className={isFullScreen ? 'check-fullscreen-root' : 'check-page-shell'}>
       {/* Top Header */}
       <div className="top check-page-header" style={{ marginBottom: '1.1rem' }}>
         <div>
           <h1 style={{ fontSize: '1.85rem' }}>{t.chatWithKavach}</h1>
           <p style={{ margin: '0.2rem 0 0', color: 'var(--mut)' }}>{t.chatWithKavachSub}</p>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setShowNotesModal(true)}
-            title="Elder Notes & Reminders"
+            title={t.navNotes}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -794,7 +1201,20 @@ export function CheckPage({
             }}
           >
             <FileText className="h-4 w-4 text-amber-600" />
-            <span>Notes ({notes.length})</span>
+            <span>
+              {t.navNotes} ({notes.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullScreen}
+            aria-pressed={isFullScreen}
+            title={isFullScreen ? tr.exitFullScreen : tr.fullScreen}
+            className="check-fullscreen-btn"
+          >
+            {isFullScreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            <span>{isFullScreen ? tr.exitFullScreen : tr.fullScreen}</span>
           </button>
 
           <a className="sos" href="tel:1930" aria-label={t.emergency1930}>
@@ -832,37 +1252,50 @@ export function CheckPage({
               width: '100%',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-              <span
-                style={{
-                  width: '9px',
-                  height: '9px',
-                  borderRadius: '50%',
-                  background: isListening
-                    ? '#EF4444'
-                    : isResponding
-                      ? '#3B82F6'
-                      : isThinking
-                        ? '#F59E0B'
-                        : '#10B981',
-                  boxShadow: isListening
-                    ? '0 0 0 4px rgba(239, 68, 68, 0.25)'
-                    : isResponding
-                      ? '0 0 0 4px rgba(59, 130, 246, 0.25)'
-                      : 'none',
-                  display: 'inline-block',
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              {inCall ? (
+                <span className="check-call-pill">
+                  <span className="check-call-dot" />
+                  <span>
+                    {tr.inCallBadge} · {formatCallDuration(callDurationSec)}
+                  </span>
+                </span>
+              ) : (
+                <span
+                  style={{
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '50%',
+                    background: isListening
+                      ? '#EF4444'
+                      : isResponding
+                        ? '#3B82F6'
+                        : isThinking || isTranscribing
+                          ? '#F59E0B'
+                          : '#10B981',
+                    boxShadow: isListening
+                      ? '0 0 0 4px rgba(239, 68, 68, 0.25)'
+                      : isResponding
+                        ? '0 0 0 4px rgba(59, 130, 246, 0.25)'
+                        : 'none',
+                    display: 'inline-block',
+                  }}
+                />
+              )}
               <span style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--ink)' }}>
                 {isTranscribing
-                  ? 'Transcribing…'
+                  ? tr.transcribing
                   : isListening
-                  ? tr.listening
-                  : isResponding
-                    ? tr.speaking
-                    : isThinking
-                      ? tr.thinking
-                      : 'Ready to help'}
+                    ? tr.listeningBadge
+                    : isResponding
+                      ? tr.speaking
+                      : isThinking
+                        ? tr.thinking
+                        : isCallMuted
+                          ? tr.micMutedLabel
+                          : callPaused
+                            ? tr.callStandbyBtn
+                            : tr.ready}
               </span>
             </div>
 
@@ -875,7 +1308,7 @@ export function CheckPage({
                   setIsVoiceOutputOn(next);
                   if (!next) stopSpeaking();
                 }}
-                title={isVoiceOutputOn ? 'Voice Output Enabled' : 'Voice Muted'}
+                title={isVoiceOutputOn ? tr.voiceOn : tr.voiceMuted}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -891,19 +1324,23 @@ export function CheckPage({
                 }}
               >
                 {isVoiceOutputOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                <span>{isVoiceOutputOn ? 'Voice On' : 'Muted'}</span>
+                <span>{isVoiceOutputOn ? tr.voiceOn : tr.voiceMuted}</span>
               </button>
 
               {entries.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    stopSpeaking();
-                    stopListening(false);
+                    if (inCall) endCall();
+                    else {
+                      stopSpeaking();
+                      stopListening(false);
+                      streamAbortRef.current?.abort();
+                    }
                     setEntries([]);
                     setChatId(null);
                   }}
-                  title="Start New Chat"
+                  title={tr.resetBtn}
                   disabled={isThinking || isTranscribing}
                   style={{
                     display: 'flex',
@@ -920,7 +1357,7 @@ export function CheckPage({
                   }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset</span>
+                  <span>{tr.resetBtn}</span>
                 </button>
               )}
             </div>
@@ -938,41 +1375,43 @@ export function CheckPage({
               padding: '1.75rem 1rem 1rem',
             }}
           >
+            {/* Voice-first Language Pill */}
+            <div className="check-voice-badge">
+              <AudioLines className="h-3.5 w-3.5" />
+              <span>
+                {tr.voiceModeBadge} · {LANGUAGE_LABELS[language].native}
+              </span>
+            </div>
+
             {/* Animated Halo around Guardian Character */}
             <div
               className="check-avatar-halo"
+              data-voice-state={
+                isListening
+                  ? 'listening'
+                  : isResponding
+                    ? 'speaking'
+                    : isThinking || isTranscribing
+                      ? 'thinking'
+                      : 'idle'
+              }
+              title={tr.patTip}
               style={{
                 position: 'relative',
                 width: '210px',
                 height: '210px',
                 borderRadius: '50%',
-                background: isListening
-                  ? 'radial-gradient(circle, #FEF2F2 0%, #FEE2E2 100%)'
-                  : isResponding
-                    ? 'radial-gradient(circle, #EFF6FF 0%, #DBEAFE 100%)'
-                    : 'radial-gradient(circle, #FFFDF8 0%, #FFF3E4 100%)',
-                border: `3px solid ${
-                  isListening
-                    ? '#F87171'
-                    : isResponding
-                      ? '#60A5FA'
-                      : '#FDBA74'
-                }`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: isListening
-                  ? '0 0 0 12px rgba(239, 68, 68, 0.15), 0 16px 36px -4px rgba(239, 68, 68, 0.25)'
-                  : isResponding
-                    ? '0 0 0 12px rgba(59, 130, 246, 0.15), 0 16px 36px -4px rgba(59, 130, 246, 0.25)'
-                    : '0 0 0 8px rgba(251, 146, 60, 0.08), 0 12px 30px -4px rgba(251, 146, 60, 0.15)',
                 transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
               }}
             >
               <GuardianCharacter
                 state={guardianState}
-                size={160}
+                size={172}
                 audioLevel={audioLevel}
+                label={tr.patTip}
               />
             </div>
 
@@ -983,88 +1422,230 @@ export function CheckPage({
                   margin: '1.25rem 0 0.35rem',
                   fontSize: '1.2rem',
                   fontWeight: 700,
-                  color: isListening ? '#DC2626' : 'var(--ink)',
+                  color: isListening ? '#DC2626' : isResponding ? 'var(--blue)' : 'var(--ink)',
                   transition: 'color 0.2s ease',
                 }}
               >
                 {isTranscribing
-                  ? 'Transcribing…'
+                  ? tr.transcribing
                   : isListening
-                  ? tr.listening
-                  : isResponding
-                    ? tr.speaking
-                    : isThinking
-                      ? tr.thinking
-                      : tr.speakPrompt}
+                    ? tr.listening
+                    : isResponding
+                      ? tr.speaking
+                      : isThinking
+                        ? tr.thinking
+                        : isCallMuted
+                          ? tr.micMutedLabel
+                          : callPaused
+                            ? tr.callPausedTitle
+                            : tr.speakPrompt}
               </h3>
               <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--mut)' }}>
                 {isListening
-                  ? 'Speak naturally. Recording stops after a pause, or tap the microphone to finish.'
-                  : 'Talk through a suspicious call or message, or ask Kavach for help.'}
+                  ? tr.listeningHint
+                  : isResponding
+                    ? tr.speakingHint
+                    : callPaused
+                      ? tr.callPausedHint
+                      : tr.speakHint}
               </p>
             </div>
 
-            {/* Prominent Voice Action Button */}
+            {/* Live Audio-Reactive Equalizer Waveform */}
+            <div
+              className="voice-wave"
+              data-mode={
+                isListening
+                  ? 'listening'
+                  : isResponding
+                    ? 'speaking'
+                    : isThinking || isTranscribing
+                      ? 'thinking'
+                      : 'idle'
+              }
+              aria-hidden="true"
+              style={{ marginTop: '0.85rem' }}
+            >
+              {WAVE_BAR_WEIGHTS.map((weight, idx) => {
+                const activeScale = isListening
+                  ? Math.min(1, 0.26 + audioLevel * 1.15 * weight)
+                  : undefined;
+                return (
+                  <span
+                    key={idx}
+                    className="voice-wave-bar"
+                    style={
+                      isListening
+                        ? { transform: `scaleY(${activeScale?.toFixed(2)})` }
+                        : { animationDelay: `${(idx % 6) * 110}ms` }
+                    }
+                  />
+                );
+              })}
+            </div>
+
+            {isListening && silenceSecondsRemaining !== null && (
+              <div className="check-countdown-pill" role="status">
+                <span>{tr.autoSendIn.replace('{n}', String(silenceSecondsRemaining))}</span>
+              </div>
+            )}
+
+            {/* Prominent Call & Voice Action Dock */}
             <div
               style={{
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: '0.45rem',
-                marginTop: '1.35rem',
+                gap: '0.55rem',
+                marginTop: '1.15rem',
               }}
             >
-              <button
-                type="button"
-                onClick={handleMicToggle}
-                disabled={!isSupported || isThinking || isTranscribing}
-                aria-label={isListening ? tr.tapToStop : tr.tapToSpeak}
-                aria-pressed={isListening}
-                className="check-mic-action"
-                title={isListening ? 'Stop listening' : 'Start speaking'}
-                style={{
-                  width: '76px',
-                  height: '76px',
-                  borderRadius: '50%',
-                  background: isListening
-                    ? 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)'
-                    : 'linear-gradient(135deg, #2B5BFF 0%, #173FB5 100%)',
-                  color: '#FFFFFF',
-                  display: 'grid',
-                  placeItems: 'center',
-                  border: '4px solid #FFFFFF',
-                  boxShadow: isListening
-                    ? '0 0 0 6px rgba(239, 68, 68, 0.3), 0 10px 28px rgba(239, 68, 68, 0.45)'
-                    : '0 0 0 6px rgba(43, 91, 255, 0.2), 0 10px 28px rgba(43, 91, 255, 0.35)',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                  transform: isListening ? 'scale(1.08)' : 'scale(1)',
-                }}
-              >
-                {isListening ? <MicOff className="h-8 w-8" /> : <Mic className="h-8 w-8" />}
-              </button>
+              <div className="check-call-dock">
+                {inCall && (
+                  <button
+                    type="button"
+                    onClick={toggleCallMute}
+                    aria-label={isCallMuted ? tr.unmuteMicBtn : tr.muteMicBtn}
+                    aria-pressed={isCallMuted}
+                    title={isCallMuted ? tr.unmuteMicBtn : tr.muteMicBtn}
+                    className="check-call-mute"
+                  >
+                    {isCallMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                  </button>
+                )}
+
+                <div
+                  className="check-mic-wrap"
+                  data-listening={isListening ? 'true' : 'false'}
+                >
+                  <span className="check-mic-ring" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={handleMicToggle}
+                    disabled={!isSupported || isThinking || isTranscribing}
+                    aria-label={
+                      !inCall
+                        ? tr.startCall
+                        : isListening
+                          ? tr.tapToSendNow
+                          : isResponding
+                            ? tr.tapToInterrupt
+                            : tr.callStandbyBtn
+                    }
+                    aria-pressed={isListening}
+                    className="check-mic-action"
+                    title={
+                      !inCall
+                        ? tr.startCall
+                        : isListening
+                          ? tr.tapToSendNow
+                          : isResponding
+                            ? tr.tapToInterrupt
+                            : tr.callStandbyBtn
+                    }
+                    style={{
+                      position: 'relative',
+                      width: '76px',
+                      height: '76px',
+                      borderRadius: '50%',
+                      background: isListening
+                        ? 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)'
+                        : 'linear-gradient(135deg, #2B5BFF 0%, #173FB5 100%)',
+                      color: '#FFFFFF',
+                      display: 'grid',
+                      placeItems: 'center',
+                      border: '4px solid #FFFFFF',
+                      boxShadow: isListening
+                        ? '0 0 0 6px rgba(239, 68, 68, 0.3), 0 10px 28px rgba(239, 68, 68, 0.45)'
+                        : '0 0 0 6px rgba(43, 91, 255, 0.2), 0 10px 28px rgba(43, 91, 255, 0.35)',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+                      transform: isListening ? 'scale(1.08)' : 'scale(1)',
+                    }}
+                  >
+                    {!inCall ? (
+                      <PhoneCall className="h-8 w-8" />
+                    ) : isListening ? (
+                      <Send className="h-7 w-7" />
+                    ) : (
+                      <Mic className="h-8 w-8" />
+                    )}
+                  </button>
+                </div>
+
+                {inCall && (
+                  <button
+                    type="button"
+                    onClick={endCall}
+                    aria-label={tr.endCall}
+                    title={tr.endCall}
+                    className="check-call-end"
+                  >
+                    <PhoneOff className="h-6 w-6" />
+                  </button>
+                )}
+              </div>
+
               <span
                 style={{
-                  fontSize: '0.85rem',
+                  fontSize: '0.88rem',
                   fontWeight: 700,
                   color: isListening ? '#DC2626' : 'var(--ink)',
                   letterSpacing: '0.01em',
                 }}
               >
-                {isListening ? tr.tapToStop : tr.tapToSpeak}
+                {!inCall
+                  ? tr.startCall
+                  : isListening
+                    ? tr.tapToSendNow
+                    : isResponding
+                      ? tr.tapToInterrupt
+                      : callPaused || isCallMuted
+                        ? tr.callStandbyBtn
+                        : tr.inCallBadge}
               </span>
+              {!inCall && isResponding && (
+                <button
+                  type="button"
+                  onClick={stopSpeaking}
+                  className="check-stop-voice"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>{tr.stopSpeakingBtn}</span>
+                </button>
+              )}
               {(!isSupported || voiceError) && (
                 <p className="check-voice-error" role="status">
-                  {!isSupported ? 'Voice input is not available in this browser. Please type below.' : voiceError === 'network' ? 'Speech transcription is unavailable. Try again, turn off automatic language detection in Settings, or type below.' : voiceError === 'no_speech' ? 'No speech was detected. Please try again or type below.' : 'Microphone unavailable. Check its permission or type below.'}
+                  {!isSupported
+                    ? t.toastVoiceUnsupported
+                    : voiceError === 'network'
+                      ? t.networkSpeechError
+                      : voiceError === 'no_speech'
+                        ? t.toastNoSpeech
+                        : t.toastMicError}
                 </p>
               )}
               {speechStatus !== 'idle' && (
                 <p className="check-voice-error" role="status">
-                  {speechStatus === 'preparing' && 'Preparing spoken response…'}
-                  {speechStatus === 'playing' && `Speaking${speechProvider === 'deepgram' ? ' with Deepgram' : ''}…`}
-                  {speechStatus === 'browser' && 'Using your browser voice.'}
-                  {speechStatus === 'unavailable' && <>Voice playback is unavailable. You can read the response below. <button type="button" className="btn b-line" onClick={retryPlayback}>Retry voice</button></>}
-                  {speechStatus === 'blocked' && <>Playback could not start automatically. <button type="button" className="btn b-line" onClick={retryPlayback}>Play response</button></>}
+                  {speechStatus === 'preparing' && t.speechPreparingSpoken}
+                  {speechStatus === 'playing' && `${t.listenBtn}…`}
+                  {speechStatus === 'browser' && `${t.listenBtn} (${speechProvider || 'browser'})`}
+                  {speechStatus === 'unavailable' && (
+                    <>
+                      {t.speechUnavailableNote}{' '}
+                      <button type="button" className="btn b-line" onClick={retryPlayback}>
+                        {t.retryVoiceBtn}
+                      </button>
+                    </>
+                  )}
+                  {speechStatus === 'blocked' && (
+                    <>
+                      {t.speechBlockedNote}{' '}
+                      <button type="button" className="btn b-line" onClick={retryPlayback}>
+                        {t.playResponseBtn}
+                      </button>
+                    </>
+                  )}
                 </p>
               )}
             </div>
@@ -1132,15 +1713,15 @@ export function CheckPage({
                     background: 'transparent',
                   }}
                 >
-                  Paste
+                  {t.pasteClipboardBtn}
                 </button>
               )}
             </div>
             <button
               type="submit"
               disabled={!input.trim() || isThinking || isListening || isTranscribing}
-              title="Send message"
-              aria-label="Send message"
+              title={t.sendBtn}
+              aria-label={t.sendBtn}
               style={{
                 width: '2.6rem',
                 height: '2.6rem',
@@ -1223,7 +1804,7 @@ export function CheckPage({
                     display: 'inline-block',
                   }}
                 />
-                {isListening ? 'Listening' : 'Conversation'}
+                {isListening ? tr.listeningBadge : tr.conversationBadge}
               </span>
               {entries.length > 0 && (
                 <button
@@ -1234,7 +1815,7 @@ export function CheckPage({
                     setEntries([]);
                     setChatId(null);
                   }}
-                  title="Clear transcript"
+                  title={tr.clearBtn}
                   disabled={isThinking || isTranscribing}
                   style={{
                     display: 'flex',
@@ -1251,7 +1832,7 @@ export function CheckPage({
                   }}
                 >
                   <RotateCcw className="h-3 w-3" />
-                  <span>Clear</span>
+                  <span>{tr.clearBtn}</span>
                 </button>
               )}
             </div>
@@ -1315,8 +1896,12 @@ export function CheckPage({
                             boxShadow: '0 3px 10px -2px rgba(43, 91, 255, 0.35)',
                           }}
                         >
-                          <MarkdownView content={entry.content} style={{ color: '#FFFFFF' }} />
-                          {entry.preparingTranscription && <span style={{ display: 'block', marginTop: '0.3rem', opacity: 0.8, fontSize: '0.75rem' }}>Finishing transcription…</span>}
+                          {entry.content}
+                          {entry.preparingTranscription && (
+                            <span style={{ display: 'block', marginTop: '0.3rem', opacity: 0.8, fontSize: '0.75rem' }}>
+                              {t.speechFinishingTranscript}
+                            </span>
+                          )}
                         </div>
                       </div>
                     );
@@ -1371,16 +1956,17 @@ export function CheckPage({
                           }}
                         >
                           <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--ink)' }}>
-                            Kavach
+                            {tr.assistantName}
                           </span>
                           {entry.content && !isCurrentStreaming && (
                             <button
                               type="button"
                               onClick={() => {
-                                const clean = cleanLocalizedText(entry.content, language);
-                                speakText(clean, language);
+                                const readLang = entry.replyLanguage || language;
+                                const clean = cleanLocalizedText(entry.content, readLang);
+                                speakText(clean, readLang);
                               }}
-                              title="Read aloud"
+                              title={t.readAloudLabel}
                               style={{
                                 border: 0,
                                 background: 'transparent',
@@ -1432,10 +2018,10 @@ export function CheckPage({
                             </span>
                             <span>
                               {level === 'high'
-                                ? 'Dangerous Scam'
+                                ? t.riskDangerousBadge
                                 : level === 'medium'
-                                  ? 'Suspicious Caution'
-                                  : 'Uncertain · verify independently'}
+                                  ? t.riskSuspiciousBadge
+                                  : t.riskUncertainBadge}
                             </span>
                           </div>
                         )}
@@ -1451,10 +2037,52 @@ export function CheckPage({
                             <MarkdownView content={entry.content} />
                           ) : (
                             <span style={{ color: 'var(--mut)', fontStyle: 'italic' }}>
-                              {entry.preparingSpeech ? 'Preparing voice…' : 'Checking...'}
+                              {entry.preparingSpeech ? t.speechPreparingVoice : t.speechCheckingStatus}
                             </span>
                           )}
                         </div>
+
+                        {!isCurrentStreaming && entry.indicators && entry.indicators.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.15rem' }}>
+                            {entry.indicators.map((ind, indIdx) => (
+                              <span
+                                key={`${ind.name}-${indIdx}`}
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '0.2rem 0.55rem',
+                                  borderRadius: '999px',
+                                  background: 'var(--mist)',
+                                  color: 'var(--ink2)',
+                                  border: '1px solid var(--line)',
+                                }}
+                              >
+                                {translateIndicator(ind.name, language)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {!isCurrentStreaming && entry.recommended_actions && entry.recommended_actions.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: '0.2rem',
+                              padding: '0.55rem 0.75rem',
+                              borderRadius: '0.75rem',
+                              background: '#F8FAFC',
+                              border: '1px solid var(--line)',
+                            }}
+                          >
+                            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--ink2)', marginBottom: '0.25rem' }}>
+                              {t.whatToDo}
+                            </div>
+                            <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem', lineHeight: 1.45, color: 'var(--ink)' }}>
+                              {entry.recommended_actions.slice(0, 4).map((action, actIdx) => (
+                                <li key={actIdx}>{action}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1486,9 +2114,9 @@ export function CheckPage({
                           marginBottom: '0.2rem',
                         }}
                       >
-                        {isTranscribing ? 'Preparing your message…' : tr.liveUserPrefix}
+                        {isTranscribing ? t.speechPreparingMsg : tr.liveUserPrefix}
                       </span>
-                      {liveTranscript || (isTranscribing ? 'Transcribing your speech…' : tr.listening)}
+                      {liveTranscript || (isTranscribing ? t.speechPreparingMsg : tr.listening)}
                     </div>
                   </div>
                 )}
@@ -1497,6 +2125,7 @@ export function CheckPage({
             )}
           </div>
         </div>
+      </div>
       </div>
       {/* Elder Notes & Memory Modal */}
       {showNotesModal && (
@@ -1566,17 +2195,17 @@ export function CheckPage({
                       color: 'var(--ink)',
                     }}
                   >
-                    Elder Notes & Memory
+                    {t.navNotes}
                   </h3>
                   <span style={{ fontSize: '0.8rem', color: 'var(--mut)' }}>
-                    Saved reminders, doctor instructions & routine notes ({notes.length})
+                    {t.savedNotesHeading.replace('{n}', String(notes.length))}
                   </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNotesModal(false)}
-                title="Close"
+                title={t.closeBtn}
                 style={{
                   width: '32px',
                   height: '32px',
@@ -1605,7 +2234,14 @@ export function CheckPage({
               }}
             >
               {/* AI Auto-Save Tip Banner */}
-              {noteError && <p role="alert" style={{ color: '#b42318' }}>{noteError} <button type="button" onClick={() => void loadNotes()}>Retry loading</button></p>}
+              {noteError && (
+                <p role="alert" style={{ color: '#b42318' }}>
+                  {noteError}{' '}
+                  <button type="button" onClick={() => void loadNotes()}>
+                    {t.retryLoadingBtn}
+                  </button>
+                </p>
+              )}
               <div
                 style={{
                   display: 'flex',
@@ -1622,9 +2258,7 @@ export function CheckPage({
               >
                 <span style={{ fontSize: '1.2rem', lineHeight: 1 }}>💡</span>
                 <div>
-                  <strong>AI note taking:</strong> When an AI provider is available, you can ask Kavach:
-                  <em> &ldquo;Kavach, note down that doctor told me to take medicine at 9 PM&rdquo;</em>.
-                  Check the assistant's response and this list to confirm it was saved.
+                  <strong>{t.notesTitle}:</strong> {t.notesSubtitle}
                 </div>
               </div>
 
@@ -1658,7 +2292,7 @@ export function CheckPage({
                       gap: '0.4rem',
                     }}
                   >
-                    <Plus className="h-4 w-4 text-blue-600" /> Add a Quick Note / Reminder
+                    <Plus className="h-4 w-4 text-blue-600" /> {t.createNoteTitle}
                   </span>
                   <select
                     value={newNoteCategory}
@@ -1677,17 +2311,17 @@ export function CheckPage({
                       fontWeight: 600,
                     }}
                   >
-                    <option value="reminder">⏰ Reminder</option>
-                    <option value="medicine">💊 Medicine</option>
-                    <option value="doctor">🩺 Doctor</option>
-                    <option value="family">👨‍👩‍👧 Family</option>
-                    <option value="general">📝 General</option>
+                    <option value="reminder">⏰ {t.noteCategoryReminder}</option>
+                    <option value="medicine">💊 {t.noteCategoryMedicine}</option>
+                    <option value="doctor">🩺 {t.noteCategoryDoctor}</option>
+                    <option value="family">👨‍👩‍👧 {t.noteCategoryFamily}</option>
+                    <option value="general">📝 {t.noteCategoryGeneral}</option>
                   </select>
                 </div>
 
                 <input
                   type="text"
-                  placeholder="Note title (e.g., Morning Walk or BP Medicine)"
+                  placeholder={t.noteTitlePlaceholder}
                   value={newNoteTitle}
                   onChange={(e) => setNewNoteTitle(e.target.value)}
                   style={{
@@ -1702,7 +2336,7 @@ export function CheckPage({
                 />
 
                 <textarea
-                  placeholder="Details (e.g., Take 1 tablet with warm water after 8:30 AM breakfast)"
+                  placeholder={t.detailsPlaceholder}
                   rows={2}
                   value={newNoteContent}
                   onChange={(e) => setNewNoteContent(e.target.value)}
@@ -1745,7 +2379,7 @@ export function CheckPage({
                     }}
                   >
                     <Plus className="h-4 w-4" />
-                    <span>{isSavingNote ? 'Saving...' : 'Save Note'}</span>
+                    <span>{isSavingNote ? t.savingLabel : t.saveNoteBtn}</span>
                   </button>
                 </div>
               </form>
@@ -1761,7 +2395,7 @@ export function CheckPage({
                     color: 'var(--mut)',
                   }}
                 >
-                  Saved Notes ({notes.length})
+                  {t.yourNotesTitle} ({notes.length})
                 </span>
 
                 {notes.length === 0 ? (
@@ -1775,9 +2409,7 @@ export function CheckPage({
                       borderRadius: '0.85rem',
                     }}
                   >
-                    No notes recorded yet.
-                    <br />
-                    Ask Kavach: <em>&ldquo;Note down that I took my morning medicine&rdquo;</em> or add one above!
+                    {t.noNotesYet}
                   </div>
                 ) : (
                   notes.map((n) => {
@@ -1850,7 +2482,7 @@ export function CheckPage({
                                   border: '1px solid #DBEAFE',
                                 }}
                               >
-                                🤖 AI Saved
+                                🤖 {tr.aiSavedBadge}
                               </span>
                             )}
                           </div>
@@ -1861,7 +2493,7 @@ export function CheckPage({
                             <button
                               type="button"
                               onClick={() => handleDeleteNote(n.note_id)}
-                              title="Delete note"
+                              title={t.closeBtn}
                               style={{
                                 border: 0,
                                 background: 'transparent',
@@ -1919,7 +2551,7 @@ export function CheckPage({
                   cursor: 'pointer',
                 }}
               >
-                Close
+                {t.closeBtn}
               </button>
             </div>
           </div>

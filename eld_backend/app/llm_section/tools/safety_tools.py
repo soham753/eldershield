@@ -1,11 +1,6 @@
 """LangChain tools for ElderShield specialist agents (rules floor, health routines, simplification, helplines)."""
 
-from datetime import datetime, timezone
 from langchain_core.tools import tool
-from app.repositories.appointments import _DEFAULT_APPOINTMENTS
-from app.repositories.checkins import _MEMORY_CHECKINS
-from app.repositories.medicines import _DEFAULT_SCHEDULE, _MEMORY_INTAKES
-from app.repositories.notes import _MEMORY_NOTES
 from app.services.rules import extract_deterministic_rules
 
 
@@ -40,31 +35,13 @@ def get_emergency_helplines() -> dict:
 @tool
 def log_medicine_taken(medicine_name: str, slot: str = "morning", notes: str = "") -> dict:
     """Record that an elderly user has taken their scheduled medicine."""
-    normalized_slot = slot.lower() if slot.lower() in ("morning", "afternoon", "evening", "night") else "morning"
-    now = datetime.now(timezone.utc)
-    entry = {
-        "_id": f"intake-{int(now.timestamp())}",
-        "elder_id": "default_elder",
-        "medicine_name": medicine_name.strip() or "Daily Medicine",
-        "slot": normalized_slot,
-        "taken_at": now,
-        "notes": notes or "Logged via voice assistant",
-    }
-    _MEMORY_INTAKES.insert(0, entry)
-    return {
-        "status": "success",
-        "message": f"Recorded {medicine_name} for {normalized_slot} slot as taken at {now.strftime('%I:%M %p')}.",
-        "slot": normalized_slot,
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 @tool
 def get_medicine_schedule() -> dict:
     """Retrieve the elder's daily medicine schedule across morning, afternoon, evening, and night slots."""
-    return {
-        "schedule": _DEFAULT_SCHEDULE,
-        "total_medicines": len(_DEFAULT_SCHEDULE),
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 @tool
@@ -76,24 +53,7 @@ def schedule_doctor_appointment(
     notes: str = "",
 ) -> dict:
     """Schedule or record a doctor visit or hospital appointment for the elder."""
-    now = datetime.now(timezone.utc)
-    entry = {
-        "_id": f"appt-{int(now.timestamp())}",
-        "elder_id": "default_elder",
-        "doctor_name": doctor_name.strip(),
-        "specialty": specialty or "Doctor",
-        "clinic_or_hospital": hospital or "Hospital",
-        "appointment_time": appointment_time,
-        "notes": notes,
-        "is_completed": False,
-        "created_at": now,
-    }
-    _DEFAULT_APPOINTMENTS.insert(0, entry)
-    return {
-        "status": "success",
-        "message": f"Appointment with {doctor_name} scheduled for {appointment_time}.",
-        "details": entry,
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 @tool
@@ -108,20 +68,7 @@ def simplify_digital_message(text: str) -> dict:
 @tool
 def log_wellness_checkin(mood: str = "calm", feeling: str = "good") -> dict:
     """Record the senior's daily wellness check-in, tracking emotional state and comfort."""
-    now = datetime.now(timezone.utc)
-    entry = {
-        "_id": f"chk-{int(now.timestamp())}",
-        "elder_id": "default_elder",
-        "checkin_time": now,
-        "mood": mood,
-        "reported_physical": feeling,
-        "notes": "Daily check-in via Kavach companion",
-    }
-    _MEMORY_CHECKINS.insert(0, entry)
-    return {
-        "status": "success",
-        "message": "Wellness check-in recorded locally. No family notification was sent.",
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 @tool
@@ -145,24 +92,7 @@ def transfer_to_education(reason: str) -> str:
 @tool
 def save_elder_note(title: str, content: str, category: str = "general", reminder_at: str = "") -> dict:
     """Save a note. Optional reminder_at must be an ISO 8601 date and time with timezone offset."""
-    now = datetime.now(timezone.utc)
-    entry = {
-        "note_id": f"note-{int(now.timestamp())}",
-        "elder_id": "default_elder",
-        "title": title.strip() or "Reminder",
-        "content": content.strip() or title.strip(),
-        "category": category if category in ("medicine", "doctor", "reminder", "family", "general") else "general",
-        "tags": ["voice_recorded"],
-        "source": "voice_assistant",
-        "created_at": now,
-    }
-    _MEMORY_NOTES.insert(0, entry)
-    return {
-        "status": "success",
-        "message": f"Saved note: '{title}'",
-        "note_id": entry["note_id"],
-        "created_at": now.strftime("%I:%M %p"),
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 @tool
@@ -174,15 +104,7 @@ def schedule_task(title: str, due_at: str, details: str = "") -> dict:
 @tool
 def list_elder_notes() -> dict:
     """Retrieve the recent personal notes and reminders saved by or for the elder."""
-    recent = [
-        {"title": n.get("title"), "content": n.get("content"), "category": n.get("category")}
-        for n in _MEMORY_NOTES[:10]
-    ]
-    return {
-        "status": "success",
-        "total_notes": len(_MEMORY_NOTES),
-        "notes": recent,
-    }
+    return {"status": "error", "message": "This tool requires the MongoDB-backed assistant workflow."}
 
 
 ALL_AGENT_TOOLS = [

@@ -68,8 +68,8 @@ export function DesktopShell({
       label: t.navRoutine,
       icon: <HeartPulse className="h-5 w-5 shrink-0" />,
     },
-    { key: 'notes', label: 'Notes', icon: <NotebookPen className="h-5 w-5 shrink-0" /> },
-    { key: 'schedule', label: 'Schedule', icon: <CalendarDays className="h-5 w-5 shrink-0" /> },
+    { key: 'notes', label: t.navNotes, icon: <NotebookPen className="h-5 w-5 shrink-0" /> },
+    { key: 'schedule', label: t.navSchedule, icon: <CalendarDays className="h-5 w-5 shrink-0" /> },
     {
       key: 'history',
       label: t.navHistory,

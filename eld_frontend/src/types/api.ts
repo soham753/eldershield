@@ -107,6 +107,8 @@ export interface HealthResponse {
   service: string;
   version: string;
   demo_mode: boolean;
+  storage_backend?: 'mongodb';
+  mongodb_configured?: boolean;
   providers: {
     groq_configured: boolean;
     gemini_configured?: boolean;
@@ -127,6 +129,7 @@ export interface DailySlotStatus {
   slot: MedicineSlot;
   label: string;
   medicines: string[];
+  taken_medicines?: string[];
   is_taken: boolean;
   taken_at?: string | null;
 }

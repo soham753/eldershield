@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Send, Upload, X } from 'lucide-react';
 import { STRINGS } from '../../i18n';
 import type { LanguageCode } from '../../types/api';
@@ -7,6 +7,7 @@ interface ScreenshotCheckModalProps {
   isOpen: boolean;
   language: LanguageCode;
   isSubmitting: boolean;
+  onShowToast?: (message: string) => void;
   onSubmit: (text: string) => void;
   onClose: () => void;
 }
@@ -15,6 +16,7 @@ export function ScreenshotCheckModal({
   isOpen,
   language,
   isSubmitting,
+  onShowToast,
   onSubmit,
   onClose,
 }: ScreenshotCheckModalProps) {
@@ -22,6 +24,15 @@ export function ScreenshotCheckModal({
   const [fileName, setFileName] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
   const t = STRINGS[language];
@@ -42,13 +53,15 @@ export function ScreenshotCheckModal({
   const handleUseSample = () => {
     setFileName('whatsapp-kyc-scam-screenshot.png');
     setPreviewUrl('sample');
-    setNote(
-      language === 'gu'
-        ? 'SMS: તમારું બેંક ખાતું અને KYC આજે રાત્રે બંધ થઈ જશે. અપડેટ કરવા તરત OTP આપો અથવા bit.ly લિંક ખોલો.'
-        : language === 'hi'
-          ? 'SMS: आपका बैंक खाता और KYC आज रात बंद हो जाएगा। अपडेट करने के लिए तुरंत OTP साझा करें।'
-          : 'SMS: Dear Customer, your bank account and KYC will be blocked tonight. Share OTP or click link immediately.'
-    );
+    const samples: Record<LanguageCode, string> = {
+      gu: 'SMS: તમારું બેંક ખાતું અને KYC આજે રાત્રે બંધ થઈ જશે. અપડેટ કરવા તરત OTP આપો અથવા bit.ly લિંક ખોલો.',
+      hi: 'SMS: आपका बैंक खाता और KYC आज रात बंद हो जाएगा। अपडेट करने के लिए तुरंत OTP साझा करें।',
+      mr: 'SMS: तुमचे बँक खाते आणि KYC आज रात्री बंद होईल. त्वरित OTP द्या किंवा लिंक उघडा.',
+      ta: 'SMS: இன்றிரவு உங்கள் வங்கிக் கணக்கு & KYC முடக்கப்படும். உடனே OTP பகிரவும்.',
+      bn: 'SMS: আজ রাতে আপনার ব্যাংক অ্যাকাউন্ট ও KYC বন্ধ হয়ে যাবে। এখনই OTP দিন বা লিংকে ক্লিক করুন।',
+      en: 'SMS: Dear Customer, your bank account and KYC will be blocked tonight. Share OTP or click link immediately.',
+    };
+    setNote(samples[language] || samples.en);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -70,14 +83,14 @@ export function ScreenshotCheckModal({
           <div>
             <h2 className="text-xl font-bold">{t.uploadScreenshotBtn}</h2>
             <p className="mt-1 text-xs text-mut">
-              Image analysis is unavailable. Paste or type the message below.
+              {t.screenshotUnavailableHint}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="text-mut hover:text-ink"
-            aria-label="Close"
+            aria-label={t.closeBtn}
           >
             <X className="h-5 w-5" />
           </button>
@@ -94,7 +107,7 @@ export function ScreenshotCheckModal({
           />
 
           <div
-            onClick={() => {}}
+            onClick={() => onShowToast?.(t.toastFeatureNeedsKey)}
             className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line p-6 text-center cursor-pointer hover:border-blue bg-[#FAFBFD] transition"
           >
             {previewUrl ? (
@@ -108,7 +121,7 @@ export function ScreenshotCheckModal({
                   <Upload className="h-5 w-5" />
                 </div>
                 <span className="text-xs font-semibold text-ink">
-                  Screenshot upload unavailable
+                  {t.screenshotUnavailableTitle}
                 </span>
               </>
             )}
@@ -116,13 +129,13 @@ export function ScreenshotCheckModal({
 
           <div>
             <label className="block text-xs font-bold text-mut mb-1">
-              Paste or type the message
+              {t.textCheckInstruction}
             </label>
             <textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Message shows electricity will be disconnected tonight unless I pay via link..."
+              placeholder={t.screenshotPlaceholder}
               className="w-full rounded-xl border border-line p-3 text-sm focus:border-blue focus:outline-none"
             />
           </div>
@@ -134,7 +147,7 @@ export function ScreenshotCheckModal({
               className="btn b-line text-xs font-semibold"
               style={{ flex: 1, margin: 0, padding: '0.65rem' }}
             >
-              Use Sample Scam Screenshot
+              {t.tryAnExampleTitle}
             </button>
           </div>
 
@@ -146,7 +159,7 @@ export function ScreenshotCheckModal({
               style={{ flex: 1, margin: 0 }}
             >
               <Send className="h-4 w-4" />
-              <span>{isSubmitting ? 'Analyzing…' : 'Analyze text'}</span>
+              <span>{isSubmitting ? t.checkingThinking : t.checkNowBtn}</span>
             </button>
             <button
               type="button"
@@ -154,7 +167,7 @@ export function ScreenshotCheckModal({
               className="btn b-line"
               style={{ width: 'auto', margin: 0 }}
             >
-              Cancel
+              {t.cancelBtn}
             </button>
           </div>
         </form>

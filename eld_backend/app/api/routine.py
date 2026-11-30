@@ -11,9 +11,20 @@ from app.schemas.routine import (
     DoctorAppointmentOut,
     MedicineIntakeCreate,
     MedicineIntakeRecord,
+    MedicineScheduleCreate,
 )
 
 router = APIRouter(prefix="/routine", tags=["routine"])
+
+
+@router.post('/medicines', status_code=201)
+async def add_scheduled_medicine(payload: MedicineScheduleCreate, request: Request) -> dict:
+    try:
+        return await MedicinesRepository(getattr(request.app.state, 'db', None)).add_schedule(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except Exception:
+        raise HTTPException(status_code=503, detail='Could not save the medicine schedule.') from None
 
 
 @router.get("", response_model=DailyRoutineResponse)
@@ -46,10 +57,11 @@ async def log_medicine_intake(
 async def list_doctor_appointments(
     request: Request,
     elder_id: str = Query(default="default_elder"),
+    upcoming_only: bool = Query(default=False),
 ) -> list[DoctorAppointmentOut]:
     db = getattr(request.app.state, "db", None)
     repo = AppointmentsRepository(db)
-    return await repo.list_appointments(elder_id=elder_id)
+    return await repo.list_appointments(elder_id=elder_id, upcoming_only=upcoming_only)
 
 
 @router.post("/appointments", response_model=DoctorAppointmentOut, status_code=201)

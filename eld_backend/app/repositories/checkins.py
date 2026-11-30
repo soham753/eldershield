@@ -3,6 +3,7 @@
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.repositories.storage_errors import StorageUnavailable
 from app.core.timezones import as_utc, get_timezone, utc_now
 from app.schemas.checkin import CheckInStatusResponse, WellnessCheckInCreate, WellnessCheckInOut
 
@@ -29,10 +30,11 @@ class CheckInsRepository:
         if self.db is not None:
             try:
                 await self.db.wellness_checkins.insert_one(doc)
-            except Exception:
-                pass
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
-        _MEMORY_CHECKINS.insert(0, doc)
+        else:
+            _MEMORY_CHECKINS.insert(0, doc)
 
         return WellnessCheckInOut(
             id=str(doc["_id"]),
@@ -53,10 +55,9 @@ class CheckInsRepository:
             try:
                 stored = await self.db.wellness_checkins.find({"elder_id": elder_id}).sort("checkin_time", -1).to_list(length=None)
                 merged = {str(item["_id"]): item for item in stored}
-                merged.update({str(item["_id"]): item for item in _MEMORY_CHECKINS})
                 checkins = list(merged.values())
-            except Exception:
-                checkins = _MEMORY_CHECKINS
+            except Exception as exc:
+                raise StorageUnavailable() from exc
 
         elder_checkins = [c for c in checkins if c.get("elder_id") == elder_id]
         elder_checkins.sort(key=lambda c: as_utc(c["checkin_time"]), reverse=True)

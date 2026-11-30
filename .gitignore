@@ -58,6 +58,7 @@ lerna-debug.log*
 Thumbs.db
 
 # Submission artifacts (kept local only)
+eld_backend/data/
 demo_video_script.md
 pitch_deck.md
 

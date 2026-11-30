@@ -53,16 +53,18 @@ def test_transfer_returns_tool_message_before_specialist():
     assert _route_back_after_tools({'messages': [message, *result['messages']]}) == 'scam_audit_node'
 
 
-def test_ai_care_tools_use_app_repositories():
+def test_ai_care_tools_use_app_repositories(tmp_path):
+    from app.repositories.local_database import LocalDatabase
+    db = LocalDatabase(tmp_path / 'test.sqlite3')
     async def run():
         message = AIMessage(content='', tool_calls=[
             {'name': 'log_medicine_taken', 'args': {'medicine_name': 'Regression medicine', 'slot': 'morning'}, 'id': 'med-1', 'type': 'tool_call'},
             {'name': 'schedule_doctor_appointment', 'args': {'doctor_name': 'Regression doctor', 'appointment_time': '2030-01-01T10:00:00+05:30'}, 'id': 'appt-1', 'type': 'tool_call'},
         ])
-        output = await _run_tools_node({'messages': [message], 'db': None})
+        output = await _run_tools_node({'messages': [message], 'db': db})
         assert all(json.loads(m.content)['status'] == 'success' for m in output['messages'])
-        assert any(s.is_taken and 'Regression medicine' in s.medicines for s in (await MedicinesRepository(None).get_daily_routine()).slots)
-        assert any(a.doctor_name == 'Regression doctor' for a in await AppointmentsRepository(None).list_appointments())
+        assert any(s.is_taken and 'Regression medicine' in s.medicines for s in (await MedicinesRepository(db).get_daily_routine()).slots)
+        assert any(a.doctor_name == 'Regression doctor' for a in await AppointmentsRepository(db).list_appointments())
     asyncio.run(run())
 
 

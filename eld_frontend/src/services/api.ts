@@ -17,11 +17,7 @@ import type {
 } from '../types/api';
 import { createRequestCache } from './requestCache';
 
-const API_BASE = (
-  import.meta.env.VITE_API_BASE_URL
-    ? import.meta.env.VITE_API_BASE_URL
-    : (typeof window !== 'undefined' && (window.location.port === '3000' || window.location.port === '' || window.location.port === '80' || window.location.port === '443') ? '' : 'http://localhost:8000')
-).replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 const V1 = `${API_BASE}/api/v1`;
 export const SPEECH_STREAM_URL = `${V1}/voice/speak/stream`;
 const requestCache = createRequestCache();
@@ -87,27 +83,6 @@ export async function analyzeText(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || `Server error (${res.status}): Failed to analyze text.`);
-  }
-  requestCache.invalidate('history:');
-  return res.json();
-}
-
-export async function submitVoiceTurn(
-  audioBlob: Blob,
-  languageHint: LanguageCode,
-): Promise<ScamAnalysisResult> {
-  const form = new FormData();
-  form.append('audio', audioBlob, 'utterance.webm');
-  form.append('language_hint', languageHint);
-  form.append('save_history', 'true');
-
-  const res = await fetch(`${V1}/voice/turn`, {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Server error (${res.status}): Voice analysis failed.`);
   }
   requestCache.invalidate('history:');
   return res.json();
@@ -187,14 +162,24 @@ export async function streamChatTurn(
   callbacks: StreamChatCallbacks,
   userTime?: string,
   userTimezone?: string,
+  signal?: AbortSignal,
+  voiceCallMode = false,
 ): Promise<void> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new DOMException('Request timeout', 'TimeoutError')), 60000);
+  const onParentAbort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) {
+    controller.abort(signal.reason);
+  } else {
+    signal?.addEventListener('abort', onParentAbort, { once: true });
+  }
   try {
     const defaultTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ', ' + new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
     const defaultTimezone = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Asia/Kolkata';
 
     const res = await fetch(`${V1}/chat/stream`, {
       method: 'POST',
-      signal: AbortSignal.timeout(60000),
+      signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         user_message: userMessage,
@@ -204,6 +189,7 @@ export async function streamChatTurn(
         save_history: true,
         user_time: userTime || defaultTime,
         user_timezone: userTimezone || defaultTimezone,
+        voice_call_mode: Boolean(voiceCallMode),
       }),
     });
 
@@ -274,12 +260,17 @@ export async function streamChatTurn(
       callbacks.onTitle?.(titleMatch[1].trim());
     }
   } catch (error) {
-    const errorMsg = error instanceof Error && error.name === 'TimeoutError'
+    if (error instanceof DOMException && error.name === 'AbortError' && signal?.aborted) {
+      throw error;
+    }
+    const errorMsg = (error instanceof Error || error instanceof DOMException) && error.name === 'TimeoutError'
       ? 'The assistant took too long to respond. Please try again.'
       : error instanceof Error ? error.message : 'Multi-agent stream interrupted';
     callbacks.onToken(`⚠️ Service Error: ${errorMsg}. Please ensure the ElderShield multi-agent backend is online.`);
     throw new Error(errorMsg);
   } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', onParentAbort);
     // Assistant tools can create or update notes even if the stream is interrupted.
     requestCache.invalidate('notes:');
   }
@@ -374,6 +365,14 @@ export async function fetchDailyRoutine(
   return res.json();
 }
 
+export async function addScheduledMedicine(name: string, slot: MedicineSlot): Promise<void> {
+  const res = await fetch(`${V1}/routine/medicines`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, slot }),
+  });
+  if (!res.ok) throw new Error('Failed to save medicine');
+}
+
 export async function logMedicineIntake(payload: {
   elder_id?: string;
   medicine_name: string;
@@ -391,10 +390,11 @@ export async function logMedicineIntake(payload: {
 
 export async function fetchAppointments(
   elderId: string = 'default_elder',
+  upcomingOnly: boolean = false,
 ): Promise<DoctorAppointment[]> {
-  const res = await fetch(
-    `${V1}/routine/appointments?elder_id=${encodeURIComponent(elderId)}`,
-  );
+  const params = new URLSearchParams({ elder_id: elderId });
+  if (upcomingOnly) params.set('upcoming_only', 'true');
+  const res = await fetch(`${V1}/routine/appointments?${params.toString()}`);
   if (!res.ok) throw new Error(`Failed to fetch appointments (${res.status})`);
   return res.json();
 }
@@ -460,6 +460,7 @@ export interface ElderNote {
   reminder_at?: string | null;
   is_task?: boolean;
   completed?: boolean;
+  is_temporary?: boolean;
 }
 
 export async function fetchNotes(limit: number = 50): Promise<ElderNote[]> {

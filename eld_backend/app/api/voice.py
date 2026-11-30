@@ -36,6 +36,8 @@ async def transcribe(audio: UploadFile = File(...), language_hint: LanguageCode 
     if not result.transcript:
         if result.provider == "no_speech":
             raise HTTPException(status_code=422, detail="No speech was detected. Please try again.")
+        if result.provider == "unconfigured":
+            raise HTTPException(status_code=503, detail="Speech transcription API key is not set.")
         raise HTTPException(status_code=503, detail="Speech transcription is unavailable.")
     return {"transcript": result.transcript, "language": result.language, "detected_language": result.detected_language, "provider": result.provider}
 

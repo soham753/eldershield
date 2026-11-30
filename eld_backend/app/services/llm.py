@@ -115,7 +115,14 @@ async def _call_groq_json(
         timeout=settings.groq_timeout_seconds,
     )
     candidates: list[str] = []
-    for m in [settings.groq_chat_model, "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]:
+    for m in [
+        settings.groq_chat_model,
+        settings.groq_specialist_model,
+        settings.groq_fast_model,
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+    ]:
         if m and m not in candidates:
             candidates.append(m)
 
@@ -147,8 +154,13 @@ async def _call_gemini_json(
         return None
 
     candidates: list[str] = []
-    for m in [settings.gemini_model, "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-flash-latest"]:
-        if m and m not in candidates:
+    for m in [
+        settings.gemini_model,
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+    ]:
+        if m and m != "gemini-2.5-flash" and m not in candidates:
             candidates.append(m)
 
     async with httpx.AsyncClient(timeout=settings.gemini_timeout_seconds) as client:

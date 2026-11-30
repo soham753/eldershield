@@ -61,7 +61,7 @@ export function HistoryDesktop({
   const selectedItem =
     filtered.find((item) => item.id === selectedId) ||
     filtered[0] ||
-    (history.length > 0 ? history[0] : null);
+    null;
 
   const selectedResult: ScamAnalysisResult | null = selectedItem
     ? {
@@ -169,8 +169,8 @@ export function HistoryDesktop({
                   <div>
                     <small>
                       {item.input_mode === 'voice'
-                        ? 'Phone call'
-                        : 'Message / SMS'}
+                        ? t.activityTypeVoice
+                        : t.activityTypeText}
                     </small>
                     <q>
                       {item.transcript_preview.length > 60
@@ -204,7 +204,7 @@ export function HistoryDesktop({
                 if (isSpeaking) {
                   onStopSpeech();
                 } else {
-                  onPlaySpeech(selectedResult.explanation, language);
+                  onPlaySpeech(selectedResult.explanation, selectedResult.language);
                 }
               }}
               onCheckAnother={onCheckAnother}

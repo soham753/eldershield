@@ -10,11 +10,21 @@ router = APIRouter(tags=["health"])
 async def health_check(request: Request) -> dict:
     settings = get_settings()
     db_connected = getattr(request.app.state, "db_connected", False)
+    db = getattr(request.app.state, "db", None)
+    if db is not None:
+        try:
+            await db.client.admin.command("ping")
+            db_connected = True
+        except Exception:
+            db_connected = False
+        request.app.state.db_connected = db_connected
     return {
         "status": "ok",
         "service": settings.app_name,
         "version": settings.app_version,
         "demo_mode": not settings.is_ai_configured,
+        "storage_backend": "mongodb",
+        "mongodb_configured": True,
         "providers": {
             "groq_configured": settings.is_groq_configured,
             "gemini_configured": settings.is_gemini_configured,

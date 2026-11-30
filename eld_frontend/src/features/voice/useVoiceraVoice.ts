@@ -3,7 +3,7 @@ import type { LanguageCode } from '../../types/api';
 import { useMicAudioLevel } from './useMicAudioLevel';
 import { useSpeechSynthesis } from './useSpeechSynthesis';
 import { subscribeHealth, transcribeRecordingResult } from '../../services/api';
-import { createSilenceDetector } from './silenceDetector';
+import { createAdaptiveVad } from './silenceDetector';
 
 const LANG_BCP47: Record<LanguageCode, string> = {
   gu: 'gu-IN',
@@ -21,7 +21,11 @@ interface UseVoiceraVoiceOptions {
   isThinking?: boolean;
   speechRate?: number;
   silenceTimeoutMs?: number;
+  idleListenTimeoutMs?: number;
   autoDetectLanguage?: boolean;
+  onSpeechStart?: () => void;
+  onIdleTimeout?: () => void;
+  onNoSpeech?: (reason: 'no_speech' | 'network') => void;
   onPreparingTranscript?: (transcript: string) => void;
   onCancelTranscript?: () => void;
   onSendTranscript: (transcript: string, detectedLanguage?: LanguageCode) => void;
@@ -49,8 +53,12 @@ export function useVoiceraVoice({
   voiceEnabled = true,
   isThinking = false,
   speechRate = 0.85,
-  silenceTimeoutMs = 2200,
+  silenceTimeoutMs = 1800,
+  idleListenTimeoutMs = 0,
   autoDetectLanguage = false,
+  onSpeechStart,
+  onIdleTimeout,
+  onNoSpeech,
   onPreparingTranscript,
   onCancelTranscript,
   onSendTranscript,
@@ -64,6 +72,8 @@ export function useVoiceraVoice({
   const [silenceSecondsRemaining, setSilenceSecondsRemaining] = useState<number | null>(null);
   const [cloudTranscriptionConfigured, setCloudTranscriptionConfigured] = useState(false);
   const [deepgramConfigured, setDeepgramConfigured] = useState(false);
+  const [micStream, setMicStream] = useState<MediaStream | null>(null);
+  const [expectingRecorder, setExpectingRecorder] = useState(false);
   const recognitionActiveRef = useRef(false);
   const autoDetectTurnRef = useRef(false);
   const cloudRetryAfterRef = useRef(0);
@@ -76,18 +86,47 @@ export function useVoiceraVoice({
   const transcriptionRequestRef = useRef<AbortController | null>(null);
   const previousLanguageRef = useRef(language);
   const finishRef = useRef<(submit: boolean) => void>(() => {});
-  const autoStopRef = useRef(createSilenceDetector(() => finishRef.current(true), Math.max(3500, silenceTimeoutMs)));
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
+  const onSpeechStartRef = useRef(onSpeechStart);
+  const onIdleTimeoutRef = useRef(onIdleTimeout);
+  const onNoSpeechRef = useRef(onNoSpeech);
+  const idleListenTimeoutRef = useRef(idleListenTimeoutMs);
+  const idleStandbyTimerRef = useRef<number | null>(null);
+  const lastTranscriptTextRef = useRef('');
+  const autoStopRef = useRef(
+    createAdaptiveVad({
+      silenceMs: silenceTimeoutMs,
+      onSpeechEnd: () => finishRef.current(true),
+      onCountdown: (sec) => {
+        if (isListeningRef.current) setSilenceSecondsRemaining(sec);
+      },
+      onSpeechStart: () => {
+        if (idleStandbyTimerRef.current) {
+          clearTimeout(idleStandbyTimerRef.current);
+          idleStandbyTimerRef.current = null;
+        }
+        onSpeechStartRef.current?.();
+      },
+    }),
+  );
+
+  useEffect(() => {
+    autoStopRef.current.setSilenceMs(silenceTimeoutMs);
+  }, [silenceTimeoutMs]);
 
   useEffect(() => subscribeHealth((health) => {
     setCloudTranscriptionConfigured(Boolean(health?.providers.deepgram_configured || health?.providers.groq_configured));
     setDeepgramConfigured(Boolean(health?.providers.deepgram_configured));
   }), []);
 
-  // Real-time microphone audio level (RMS)
-  const audioLevel = useMicAudioLevel(isListening);
+  // Real-time microphone audio level (RMS) — reuse open MediaRecorder stream when available
+  const audioLevel = useMicAudioLevel(isListening && (!expectingRecorder || micStream !== null), micStream);
+  const audioLevelRef = useRef(0);
+  audioLevelRef.current = audioLevel;
 
   useEffect(() => {
-    if (isListening && autoDetectTurnRef.current) autoStopRef.current.update(audioLevel);
+    if (isListening) autoStopRef.current.update(audioLevel);
     else autoStopRef.current.reset();
   }, [audioLevel, isListening]);
 
@@ -107,7 +146,6 @@ export function useVoiceraVoice({
   const isVoiceEnabledRef = useRef(voiceEnabled);
   const isThinkingRef = useRef(isThinking);
   const isRespondingRef = useRef(isResponding);
-  const isListeningRef = useRef(isListening);
   const onSendRef = useRef(onSendTranscript);
   const onPreparingRef = useRef(onPreparingTranscript);
   const onCancelRef = useRef(onCancelTranscript);
@@ -122,8 +160,26 @@ export function useVoiceraVoice({
     onSendRef.current = onSendTranscript;
     onPreparingRef.current = onPreparingTranscript;
     onCancelRef.current = onCancelTranscript;
+    onSpeechStartRef.current = onSpeechStart;
+    onIdleTimeoutRef.current = onIdleTimeout;
+    onNoSpeechRef.current = onNoSpeech;
+    idleListenTimeoutRef.current = idleListenTimeoutMs;
     silenceTimeoutRef.current = silenceTimeoutMs;
-  }, [autoListen, voiceEnabled, isThinking, isResponding, isListening, onSendTranscript, onPreparingTranscript, onCancelTranscript, silenceTimeoutMs]);
+  }, [
+    autoListen,
+    voiceEnabled,
+    isThinking,
+    isResponding,
+    isListening,
+    onSendTranscript,
+    onPreparingTranscript,
+    onCancelTranscript,
+    onSpeechStart,
+    onIdleTimeout,
+    onNoSpeech,
+    idleListenTimeoutMs,
+    silenceTimeoutMs,
+  ]);
 
   const browserSupported =
     typeof window !== 'undefined' &&
@@ -142,8 +198,57 @@ export function useVoiceraVoice({
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
+    if (idleStandbyTimerRef.current) {
+      clearTimeout(idleStandbyTimerRef.current);
+      idleStandbyTimerRef.current = null;
+    }
     setSilenceSecondsRemaining(null);
   }, []);
+
+  const scheduleRecognitionSilence = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+
+    const timeoutMs = silenceTimeoutRef.current;
+    let remainingSec = Math.ceil(timeoutMs / 1000);
+    setSilenceSecondsRemaining(remainingSec);
+
+    countdownIntervalRef.current = window.setInterval(() => {
+      remainingSec -= 1;
+      if (remainingSec > 0) {
+        setSilenceSecondsRemaining(remainingSec);
+      } else {
+        setSilenceSecondsRemaining(null);
+        if (countdownIntervalRef.current) {
+          clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
+        }
+      }
+    }, 1000);
+
+    silenceTimerRef.current = window.setTimeout(() => {
+      if (isListeningRef.current && audioLevelRef.current >= 0.08) {
+        scheduleRecognitionSilence();
+        return;
+      }
+      clearSilenceTimers();
+      if (transcriptRef.current.trim() && recognitionRef.current) {
+        isManualRecognitionStopRef.current = true;
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+        finishRef.current(true);
+      }
+    }, timeoutMs);
+  }, [clearSilenceTimers]);
 
   const startListening = useCallback(() => {
     if (submittingRef.current) return false;
@@ -157,15 +262,24 @@ export function useVoiceraVoice({
     stopAudio();
     setLiveTranscript('');
     transcriptRef.current = '';
+    lastTranscriptTextRef.current = '';
     clearSilenceTimers();
     autoStopRef.current.reset();
     isManualRecognitionStopRef.current = false;
     const session = ++sessionRef.current;
     submittingRef.current = false;
     const canRecord = typeof MediaRecorder !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
-    const autoTurn = autoDetectLanguage && deepgramConfigured && canRecord;
+    const autoTurn = autoDetectLanguage && cloudTranscriptionConfigured && canRecord;
     autoDetectTurnRef.current = autoTurn;
     recognitionActiveRef.current = false;
+    setMicStream(null);
+    const shouldRecord = Boolean(
+      cloudTranscriptionConfigured &&
+        (autoTurn || !browserSupported || Date.now() >= cloudRetryAfterRef.current) &&
+        typeof MediaRecorder !== 'undefined' &&
+        navigator.mediaDevices?.getUserMedia,
+    );
+    setExpectingRecorder(shouldRecord);
 
     try {
       if (recognitionRef.current && !autoTurn) {
@@ -179,10 +293,11 @@ export function useVoiceraVoice({
       }
       setIsListening(true);
 
-      if (cloudTranscriptionConfigured && (autoTurn || !browserSupported || Date.now() >= cloudRetryAfterRef.current) && typeof MediaRecorder !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      if (shouldRecord) {
         recordingSetupRef.current = navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
           if (session !== sessionRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
           streamRef.current = stream;
+          setMicStream(stream);
           chunksRef.current = [];
           const recorder = new MediaRecorder(stream);
           recorderRef.current = recorder;
@@ -190,6 +305,8 @@ export function useVoiceraVoice({
           recorder.start();
         }).catch(() => {
           recordingSetupRef.current = null;
+          setExpectingRecorder(false);
+          setMicStream(null);
           if (!recognitionActiveRef.current) { setVoiceError('mic_denied'); setIsListening(false); }
         });
       }
@@ -197,7 +314,22 @@ export function useVoiceraVoice({
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
       inactivityTimerRef.current = window.setTimeout(() => {
         if (isListeningRef.current) finishRef.current(true);
-      }, 30000); // 30s inactivity guard
+      }, 120000); // Maximum recording duration; silence normally stops sooner.
+
+      const idleMs = idleListenTimeoutRef.current;
+      if (idleMs > 0) {
+        idleStandbyTimerRef.current = window.setTimeout(() => {
+          if (
+            isListeningRef.current &&
+            !submittingRef.current &&
+            !transcriptRef.current.trim() &&
+            !autoStopRef.current.hasHeardSpeech()
+          ) {
+            finishRef.current(false);
+            onIdleTimeoutRef.current?.();
+          }
+        }, idleMs);
+      }
     } catch {
       return false;
     }
@@ -222,6 +354,10 @@ export function useVoiceraVoice({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rec.onresult = (event: any) => {
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+      if (idleStandbyTimerRef.current) {
+        clearTimeout(idleStandbyTimerRef.current);
+        idleStandbyTimerRef.current = null;
+      }
 
       let transcript = '';
       for (let i = 0; i < event.results.length; i++) {
@@ -233,38 +369,18 @@ export function useVoiceraVoice({
       // A final result can arrive after Stop; retain it without scheduling another send.
       if (isManualRecognitionStopRef.current) return;
 
-      // Reset & start silence timer
-      clearSilenceTimers();
+      const normalized = transcript.trim();
+      if (!normalized) return;
 
-      const timeoutMs = silenceTimeoutRef.current;
-      let remainingSec = Math.ceil(timeoutMs / 1000);
-      setSilenceSecondsRemaining(remainingSec);
-
-      countdownIntervalRef.current = window.setInterval(() => {
-        remainingSec -= 1;
-        if (remainingSec > 0) {
-          setSilenceSecondsRemaining(remainingSec);
-        } else {
-          setSilenceSecondsRemaining(null);
-          if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-        }
-      }, 1000);
-
-      silenceTimerRef.current = window.setTimeout(() => {
-        clearSilenceTimers();
-        if (transcriptRef.current.trim() && recognitionRef.current) {
-          isManualRecognitionStopRef.current = true;
-          try {
-            recognitionRef.current.stop();
-          } catch {
-            // ignore
-          }
-          finishRef.current(true);
-        }
-      }, timeoutMs);
+      if (normalized !== lastTranscriptTextRef.current) {
+        lastTranscriptTextRef.current = normalized;
+        autoStopRef.current.markSpeechActivity();
+      }
+      scheduleRecognitionSilence();
     };
 
     rec.onend = () => {
+      recognitionActiveRef.current = false;
       if (!recorderRef.current && !recordingSetupRef.current) setIsListening(false);
       clearSilenceTimers();
 
@@ -292,6 +408,7 @@ export function useVoiceraVoice({
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rec.onerror = (event: any) => {
+      recognitionActiveRef.current = false;
       if (recorderRef.current || recordingSetupRef.current) return;
       setIsListening(false);
       clearSilenceTimers();
@@ -300,8 +417,10 @@ export function useVoiceraVoice({
         setVoiceError('mic_denied');
       } else if (err === 'no-speech') {
         setVoiceError('no_speech');
+        if (!isManualRecognitionStopRef.current) onNoSpeechRef.current?.('no_speech');
       } else if (err === 'network') {
         setVoiceError('network');
+        if (!isManualRecognitionStopRef.current) onNoSpeechRef.current?.('network');
       } else if (err && err !== 'aborted') {
         setVoiceError('unknown');
       }
@@ -319,7 +438,7 @@ export function useVoiceraVoice({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clearSilenceTimers, browserSupported]);
+  }, [clearSilenceTimers, scheduleRecognitionSilence, browserSupported]);
 
   // Sync recognition language dynamically when language changes
   useEffect(() => {
@@ -374,6 +493,8 @@ export function useVoiceraVoice({
         // ignore
       }
       setIsListening(false);
+      setExpectingRecorder(false);
+      setMicStream(null);
       if (submitIfText) setIsTranscribing(true);
       let displayedTranscript = false;
       const displayPending = (text: string) => {
@@ -421,7 +542,11 @@ export function useVoiceraVoice({
         }
         if (session !== sessionRef.current) return;
         if (text) onSendRef.current(text, detectedLanguage);
-        else setVoiceError(transcriptionFailed ? 'network' : 'no_speech');
+        else {
+          const reason = transcriptionFailed ? 'network' : 'no_speech';
+          setVoiceError(reason);
+          onNoSpeechRef.current?.(reason);
+        }
       })().finally(() => { submittingRef.current = false; if (session === sessionRef.current) setIsTranscribing(false); });
     },
     [clearSilenceTimers, language],
@@ -462,9 +587,9 @@ export function useVoiceraVoice({
   );
 
   const stopSpeaking = useCallback(() => {
+    isManualStopRef.current = true;
     stopAudio();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      isManualStopRef.current = true;
       try {
         window.speechSynthesis.resume();
         window.speechSynthesis.cancel();

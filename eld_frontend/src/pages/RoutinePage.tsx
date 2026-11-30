@@ -22,6 +22,7 @@ import {
 } from '../i18n';
 import {
   createAppointment,
+  addScheduledMedicine,
   fetchAppointments,
   fetchCheckInStatus,
   fetchDailyRoutine,
@@ -39,9 +40,18 @@ import type {
 export interface RoutinePageProps {
   language: LanguageCode;
   elderName?: string;
+  storageAvailable?: boolean;
 }
 
-export function RoutinePage({ language, elderName }: RoutinePageProps) {
+function localCalendarDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function RoutinePage({ language, storageAvailable = true }: RoutinePageProps) {
   const t = STRINGS[language];
 
   const [routine, setRoutine] = useState<DailyRoutineResponse | null>(null);
@@ -49,6 +59,11 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
   const [checkInStatus, setCheckInStatus] = useState<WellnessCheckInStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [medicineName, setMedicineName] = useState('');
+  const [medicineSlot, setMedicineSlot] = useState<MedicineSlot>('morning');
+  const [savingMedicine, setSavingMedicine] = useState(false);
+  const [medicineError, setMedicineError] = useState('');
 
   // Modal for new appointment
   const [showAddModal, setShowAddModal] = useState(false);
@@ -64,8 +79,19 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
   const [alertFamilyOnMissed, setAlertFamilyOnMissed] = useState(true);
 
   useEffect(() => {
+    if (!showAddModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAddModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddModal]);
+
+  useEffect(() => {
     let isMounted = true;
     async function loadData() {
+      setLoading(true);
+      setLoadError(false);
       try {
         const [r, a, c] = await Promise.all([
           fetchDailyRoutine(),
@@ -87,32 +113,37 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [storageAvailable]);
 
   const handleToggleSlot = async (slot: MedicineSlot, medicineName: string, isTaken: boolean) => {
     if (isTaken) return; // already taken
+    setActionError('');
     try {
       await logMedicineIntake({ medicine_name: medicineName, slot, notes: 'Logged via ElderShield tap' });
       setRoutine(await fetchDailyRoutine());
     } catch {
-      window.alert('Could not save medicine intake. Please try again.');
+      setActionError(t.saveMedicineFailed);
     }
   };
 
   const handleQuickCheckIn = async (mood: string = 'happy') => {
     setCheckingIn(true);
+    setActionError('');
     try {
       await logWellnessCheckIn({
         mood,
         reported_physical: 'feeling well',
         alert_family_if_missed: alertFamilyOnMissed,
       });
+      const status = await fetchCheckInStatus();
       setCheckInStatus({
         checked_in_today: true,
         last_checkin_time: new Date().toISOString(),
-        streak_days: (await fetchCheckInStatus()).streak_days,
-        status_message: 'Checked in today. No family notification was sent.',
+        streak_days: status.streak_days,
+        status_message: t.wellnessCheckedIn,
       });
+    } catch {
+      setActionError(t.checkInFailedError);
     } finally {
       setCheckingIn(false);
     }
@@ -121,13 +152,19 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
   const handleSaveAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!docName.trim() || !docDate || isSavingAppt) return;
+    const parsedDate = new Date(docDate);
+    if (Number.isNaN(parsedDate.getTime())) {
+      setActionError(t.invalidReminderDate);
+      return;
+    }
     setIsSavingAppt(true);
+    setActionError('');
     try {
       const appt = await createAppointment({
         doctor_name: docName.trim(),
         specialty: docSpecialty.trim() || undefined,
         clinic_or_hospital: docClinic.trim() || undefined,
-        appointment_time: new Date(docDate).toISOString(),
+        appointment_time: parsedDate.toISOString(),
         phone: docPhone.trim() || undefined,
       });
       setAppointments([appt, ...appointments]);
@@ -137,8 +174,23 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
       setDocClinic('');
       setDocDate('');
       setDocPhone('');
+    } catch {
+      setActionError(t.saveAppointmentFailed);
     } finally {
       setIsSavingAppt(false);
+    }
+  };
+
+  const getSlotLabel = (slot: MedicineSlot) => {
+    switch (slot) {
+      case 'morning':
+        return t.routineMorning;
+      case 'afternoon':
+        return t.routineAfternoon;
+      case 'evening':
+        return t.routineEvening;
+      case 'night':
+        return t.routineNight;
     }
   };
 
@@ -192,23 +244,49 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
             </div>
 
             <div className="mt-2 text-xs text-mut flex justify-between">
-              <span>{routine?.completed_slots ?? 0} of {routine?.total_slots ?? 0} taken</span>
-              <span>{routine?.date || new Date().toISOString().slice(0, 10)}</span>
+              <span>
+                {formatTemplate(t.takenOfLabel, {
+                  done: String(routine?.completed_slots ?? 0),
+                  total: String(routine?.total_slots ?? 0),
+                })}
+              </span>
+              <span>{routine?.date || localCalendarDate()}</span>
             </div>
+            {actionError && (
+              <p role="alert" className="text-bad text-xs font-semibold mt-2">
+                {actionError}
+              </p>
+            )}
           </div>
 
           {/* 4 Daily Slots */}
           <div className="card">
             <h2>{t.routineTitle}</h2>
-            {loading && <p role="status">Loading your routine…</p>}
-            {loadError && <p role="alert">Could not load your routine. Check your connection and refresh the page.</p>}
+            <form className="flex flex-col gap-2 mb-4" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!medicineName.trim() || savingMedicine) return;
+              setSavingMedicine(true);
+              setMedicineError('');
+              try { await addScheduledMedicine(medicineName.trim(), medicineSlot); setMedicineName(''); setRoutine(await fetchDailyRoutine()); }
+              catch { setMedicineError(t.saveMedicineFailed); }
+              finally { setSavingMedicine(false); }
+            }}>
+              <label className="font-semibold">{t.medicineNameLabel}<input className="note-field" value={medicineName} onChange={(event) => setMedicineName(event.target.value)} maxLength={120} required /></label>
+              <label className="font-semibold">{t.timeOfDayLabel}<select className="note-field" value={medicineSlot} onChange={(event) => setMedicineSlot(event.target.value as MedicineSlot)}><option value="morning">{t.slotMorningShort}</option><option value="afternoon">{t.slotAfternoonShort}</option><option value="evening">{t.slotEveningShort}</option><option value="night">{t.slotNightShort}</option></select></label>
+              <button type="submit" className="btn b-line" disabled={savingMedicine}>{savingMedicine ? t.savingLabel : t.saveMedicineBtn}</button>
+              {medicineError && <p role="alert" className="text-bad">{medicineError}</p>}
+            </form>
+            {loading && <p role="status">{t.checkingThinking}</p>}
+            {loadError && <p role="alert" className="text-bad">{t.loadRoutineFailed}</p>}
             {!loading && !loadError && routine?.slots.every((slot) => slot.medicines.length === 0) && (
-              <p className="routine-empty">No medicines are scheduled yet. Medicine schedule setup is not available in this prototype.</p>
+              <p className="routine-empty">{t.noMedicineScheduled}</p>
             )}
 
             <div className="flex flex-col gap-3">
               {routine?.slots.map((item) => {
                 const isTaken = item.is_taken;
+                const takenNames = new Set((item.taken_medicines || []).map((name) => name.trim().toLocaleLowerCase()));
+                const nextMedicine = item.medicines.find((name) => !takenNames.has(name.trim().toLocaleLowerCase()));
                 return (
                   <div
                     key={item.slot}
@@ -224,7 +302,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <b className="text-base text-ink">{item.label}</b>
+                          <b className="text-base text-ink">{getSlotLabel(item.slot)}</b>
                           {isTaken && (
                             <span className="tag t-low flex items-center gap-1 text-xs">
                               <Check className="h-3 w-3 stroke-[3]" />
@@ -233,16 +311,17 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                           )}
                         </div>
                         <div className="text-sm text-mut mt-0.5">
-                          {item.medicines.join(', ') || 'No medicine scheduled'}
+                          {item.medicines.join(', ') || t.noMedicineScheduled}
                         </div>
+                        {!!item.taken_medicines?.length && !isTaken && <div className="text-sm text-mut">{t.recordedLabel} {item.taken_medicines.join(', ')}</div>}
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      disabled={isTaken || item.medicines.length === 0}
+                      disabled={isTaken || !nextMedicine}
                       onClick={() =>
-                        handleToggleSlot(item.slot, item.medicines[0] || 'Daily Medicine', isTaken)
+                        nextMedicine && handleToggleSlot(item.slot, nextMedicine, isTaken)
                       }
                       className={`btn ${
                         isTaken
@@ -262,11 +341,11 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                           <span>{t.alreadyTaken}</span>
                         </>
                       ) : item.medicines.length === 0 ? (
-                        <span>No medicine scheduled</span>
+                        <span>{t.noMedicineScheduled}</span>
                       ) : (
                         <>
                           <Check className="h-4 w-4" />
-                          <span>{t.markTakenBtn}</span>
+                          <span>{t.markTakenBtn}: {nextMedicine}</span>
                         </>
                       )}
                     </button>
@@ -293,8 +372,8 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
 
             <p className="text-sm text-mut mb-4">
               {checkInStatus?.checked_in_today
-                ? 'Checked in today. No family notification was sent.'
-                : 'Record your daily wellness check-in locally.'}
+                ? t.wellnessCheckedIn
+                : t.wellnessCheckInPrompt}
             </p>
 
             {checkInStatus?.checked_in_today ? (
@@ -303,11 +382,11 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                   <Check className="h-5 w-5 stroke-[3]" />
                 </div>
                 <div>
-                  <b className="text-sm text-ink">Checked in today</b>
+                  <b className="text-sm text-ink">{t.wellnessCheckedIn}</b>
                   <div className="text-xs text-mut">
                     {checkInStatus.last_checkin_time
                       ? new Date(checkInStatus.last_checkin_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                      : 'Today'}
+                      : t.todayLabel}
                   </div>
                 </div>
               </div>
@@ -412,7 +491,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
               </div>
             ) : (
               <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--mut)' }}>
-                <p style={{ margin: 0 }}>No upcoming clinic appointments scheduled.</p>
+                <p style={{ margin: 0 }}>{t.noUpcomingAppointments}</p>
               </div>
             )}
           </div>
@@ -431,7 +510,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
               type="button"
               onClick={() => setShowAddModal(false)}
               className="absolute right-4 top-4 text-mut hover:text-ink"
-              aria-label="Close"
+              aria-label={t.closeBtn}
             >
               <X className="h-5 w-5" />
             </button>
@@ -440,7 +519,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
               {t.addAppointmentBtn}
             </h2>
             <p className="text-xs text-mut mb-4">
-              Schedule an upcoming doctor visit or clinic check-up.
+              {t.routineSubtitle}
             </p>
 
             <form onSubmit={handleSaveAppointment} className="flex flex-col gap-3">
@@ -451,7 +530,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                 <input
                   type="text"
                   required
-                  placeholder="Doctor's name"
+                  placeholder={t.doctorNamePlaceholder}
                   value={docName}
                   onChange={(e) => setDocName(e.target.value)}
                   className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
@@ -464,7 +543,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Cardiologist (Heart)"
+                  placeholder={t.specialtyPlaceholder}
                   value={docSpecialty}
                   onChange={(e) => setDocSpecialty(e.target.value)}
                   className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
@@ -477,7 +556,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                 </label>
                 <input
                   type="text"
-                  placeholder="Clinic or hospital name"
+                  placeholder={t.clinicPlaceholder}
                   value={docClinic}
                   onChange={(e) => setDocClinic(e.target.value)}
                   className="w-full rounded-xl border border-line bg-mist p-2.5 text-sm font-medium text-ink focus:border-blue outline-none"
@@ -499,7 +578,7 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
 
               <div>
                 <label className="block text-xs font-bold text-ink mb-1">
-                  Phone (for one-touch calling)
+                  {t.phoneOneTouchLabel}
                 </label>
                 <input
                   type="tel"
@@ -516,14 +595,14 @@ export function RoutinePage({ language, elderName }: RoutinePageProps) {
                   onClick={() => setShowAddModal(false)}
                   className="btn b-line flex-1"
                 >
-                  Cancel
+                  {t.cancelBtn}
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingAppt}
                   className="btn b-blue flex-1"
                 >
-                  {isSavingAppt ? '...' : t.saveAppointmentBtn}
+                  {isSavingAppt ? t.savingLabel : t.saveAppointmentBtn}
                 </button>
               </div>
             </form>
